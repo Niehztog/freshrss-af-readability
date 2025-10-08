@@ -1,7 +1,6 @@
 <?php
 
-use \fivefilters\Readability\Readability;
-use \fivefilters\Readability\Configuration;
+use Graby\Graby;
 use \Masterminds\HTML5;
 
 // FreshRSS loads all extension folders, even those of disabled extensions. If there are two copies of this
@@ -18,9 +17,6 @@ class Af_ReadabilityExtension extends Minz_Extension
 	/** Addresses of the video players for which Readability keeps embedded frames. */
 	private const VIDEO_URL = '~^(?:https?:)?//(?:www\.)?(?:dailymotion\.com|youtube\.com|youtube-nocookie\.com'
 		. '|player\.vimeo\.com|v\.qq\.com|archive\.org|upload\.wikimedia\.org|player\.twitch\.tv)/~i';
-
-	/** The first version whose httpGet() works without a cache file and returns the HTTP status. */
-	private const REQUIRED_FRESHRSS_VERSION = '1.29.0';
 
 	/** @var array<int,FreshRSS_Feed> */
 	private array $feeds;
@@ -238,145 +234,16 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return false;
 		}
 
-		$download = $this->fetchPage($url);
-		if (null === $download) {
-			return false;
-		}
-		[$response, $url, $fetchDiagnostics] = $download;
-
-		try {
-			$r = new Readability(new Configuration([
-				// Would lose the port of the web server. FreshRSS resolves the URLs, see sanitizeContent().
-				'FixRelativeURLs' => false,
-			]));
-
-			// Filter the page before Readability processes it: class names and most of the page
-			// structure, which selectors usually refer to, are gone afterwards.
-			$r->loadHTML($response);
-			$page = $r->getDOMDocument(false);
-			if (null !== $page) {
-				$url = $this->getBaseUrl($page, $url);
-				$this->removeElements($page, $unwantedElements);
-			}
-
-			if ($r->parse()) {
-				$content = $r->getContent();
-				if (!is_string($content)) {
-					return $content;
-				}
-
-				$content = $this->sanitizeContent($content, $url, $title, $unwantedElements);
-				if (!is_string($content)) {
-					return false;
-				}
-
-				// Emit non-ASCII characters as HTML numeric entities so the stored
-				// markup is pure ASCII. Readability returns correct UTF-8, but further
-				// down the FreshRSS pipeline raw UTF-8 bytes were being re-interpreted
-				// as Latin-1 and re-encoded, turning punctuation like ’ and … into
-				// "â" followed by invisible control characters (issue #11). Pure-ASCII
-				// entities are immune to that and decode correctly in every reader.
-				//
-				// Must stay after sanitizeContent(): that re-parses the markup, which
-				// would decode these entities straight back into raw UTF-8.
-				return mb_encode_numericentity($content, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8');
-			}
-		}
+        try {
+            $graby = new Graby();
+            $result = $graby->fetchContent($url);
+        }
 		catch(\Throwable $t) {
-			Minz_Log::warning('af-readability: unable to extract content from ' . $url
-				. ' (' . $fetchDiagnostics . '): ' . $t->getMessage());
+			Minz_Log::warning('af-readability: unable to extract content from ' . $url . ': ' . $t->getMessage());
 			return false;
 		}
 
-		return false;
-	}
-
-	/**
-	 * Downloads the web page of an article.
-	 *
-	 * The article link comes from the feed. A feed could therefore point the extension at services which
-	 * only the server can reach, such as 127.0.0.1 or the metadata service of a cloud provider (SSRF).
-	 * FreshRSS's httpGet() prevents this: from version 1.30, it refuses internal addresses that are not in
-	 * the internal host allowlist, including those a public website redirects to.
-	 *
-	 * @param non-empty-string $url
-	 * @return array{string,string,string}|null the page in UTF-8, its final URL and a summary of the
-	 *                                          response for the log. Null if there is no page.
-	 * @throws Minz_PermissionDeniedException
-	 */
-	private function fetchPage(string $url): ?array
-	{
-		// Calling httpGet() of an older version fails with an error that aborts the refresh of all feeds.
-		if (version_compare(FRESHRSS_VERSION, self::REQUIRED_FRESHRSS_VERSION, '<')) {
-			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': FreshRSS '
-				. self::REQUIRED_FRESHRSS_VERSION . ' or later is required');
-			return null;
-		}
-
-		$contentType = '';
-		$curlOptions = [
-			CURLOPT_HTTPHEADER => [
-				'Accept: text/*',
-				'Content-Type: text/html'
-			],
-			CURLOPT_MAXFILESIZE => 1024 * 1024 * 2,
-			// From version 1.30, FreshRSS applies the timeout to each redirect separately. Their number
-			// therefore also limits how long a slow server can hold up the refresh.
-			CURLOPT_TIMEOUT => 15,
-			CURLOPT_MAXREDIRS => 4,
-			// httpGet() does not return the headers. This is called at the latest when the download is complete.
-			CURLOPT_NOPROGRESS => false,
-			CURLOPT_PROGRESSFUNCTION => static function (\CurlHandle $ch) use (&$contentType): int {
-				$contentType = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-				return 0;
-			},
-		];
-
-		// FreshRSS converts "html" and "xml" to UTF-8, but not in all cases and without telling whether it did.
-		// It returns any type it does not know, such as "page", as sent by the server.
-		$response = FreshRSS_http_Util::httpGet($url, null, 'page', [], $curlOptions);
-		$status = $response['status'];
-
-		// Before version 1.31.1, FreshRSS does not report too many redirects as a failure.
-		if ($response['fail'] || $status < 200 || $status >= 300) {
-			// FreshRSS logs why it refuses a request, but not that this extension has made it.
-			$reason = $response['error'] ?: ($status > 0 ? 'HTTP ' . $status : 'unknown host or refused by FreshRSS');
-			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . $reason);
-			if (429 === $status || 503 === $status) {
-				// If there was a redirect, it depends on the version of FreshRSS which of the two has to wait.
-				$this->endRetryAfter($url);
-				$this->endRetryAfter($response['effective_url']);
-			}
-			return null;
-		}
-
-		return [
-			$this->ensureUtf8($response['body'], $contentType),
-			$response['effective_url'] ?: $url,
-			'HTTP ' . $status . ', ' . strlen($response['body']) . ' bytes',
-		];
-	}
-
-	/**
-	 * Allows FreshRSS to contact a server again right away.
-	 *
-	 * After HTTP 429 or 503, httpGet() makes FreshRSS wait for 25 minutes, or for as long as the server
-	 * asks for. From version 1.30.1, this applies to the whole domain: the failure of a single article
-	 * would keep all feeds of that server from being refreshed.
-	 *
-	 * @throws Minz_PermissionDeniedException
-	 */
-	private function endRetryAfter(string $url): void
-	{
-		// FreshRSS stores the waiting period per proxy, whose address it normalises from version 1.31.1.
-		$curlOptions = FreshRSS_Context::systemConf()->curl_options;
-		if (method_exists('FreshRSS_http_Util', 'normalizeProxyOptions')) {
-			$curlOptions = FreshRSS_http_Util::normalizeProxyOptions($curlOptions);
-		}
-		$proxy = $curlOptions[CURLOPT_PROXY] ?? '';
-
-		// There is no method for ending the waiting period, but a date in the past has the same effect.
-		FreshRSS_http_Util::setRetryAfter($url, is_string($proxy) ? $proxy : '', 'Thu, 01 Jan 1970 00:00:01 GMT');
+        return $result->getHtml();
 	}
 
 	/**
@@ -492,17 +359,6 @@ class Af_ReadabilityExtension extends Minz_Extension
 		// Do not mistake a single word of the title for the title.
 		$lengths = [mb_strlen($heading), mb_strlen($title)];
 		return 2 * min($lengths) >= max($lengths);
-	}
-
-	/**
-	 * Returns the URL which the relative links of a page refer to. The page can set it with <base href>.
-	 */
-	private function getBaseUrl(DOMDocument $page, string $url): string
-	{
-		$href = (new DOMXPath($page))->evaluate('normalize-space(//base[@href]/@href)');
-		$base = is_string($href) && '' !== $href ? \SimplePie\Misc::absolutize_url($href, $url) : false;
-
-		return is_string($base) && preg_match('~^https?://~i', $base) ? $base : $url;
 	}
 
 	/**
