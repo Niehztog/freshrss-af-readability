@@ -1,5 +1,6 @@
 <?php
 
+use Graby\Content;
 use Graby\Graby;
 use \Masterminds\HTML5;
 
@@ -57,14 +58,12 @@ class Af_ReadabilityExtension extends Minz_Extension
 		$url = htmlspecialchars_decode($article->link(), ENT_QUOTES);
 		$extractedContent = $this->extractContent($url, $article->title(), $unwantedElements);
 
-		$contentTest = is_string($extractedContent) ? trim(strip_tags($extractedContent)) : null;
-
-		if (!empty($contentTest)) {
+		if ($extractedContent instanceof Content) {
 			// FreshRSS detects updated articles by comparing this hash with that of the feed's entry.
 			// Setting the content resets it. Unless it is restored, the article counts as updated and
 			// is fetched again on every refresh.
 			$hash = $article->hash();
-			$article->_content((string)$extractedContent);
+			$article->_content($extractedContent->getHtml());
 			$article->_hash($hash);
 
 			// With "CSS selector of the elements to remove" set, FreshRSS keeps the feed's content in
@@ -74,6 +73,22 @@ class Af_ReadabilityExtension extends Minz_Extension
 			if ('' === trim($feed?->pathEntries() ?? '')) {
 				$article->_attribute('original_content');
 			}
+
+            $image = $extractedContent->getImage();
+
+            $enclosures = $article->attributeArray('enclosures');
+            if(empty($enclosures) && !empty($image)) {
+                $ext = strtolower(pathinfo(parse_url($image, PHP_URL_PATH), PATHINFO_EXTENSION));
+                if(isset(\FreshRSS_extension_Controller::MIME_TYPES[$ext])) {
+                    $article->_attribute('enclosures', [
+                        [
+                            'url' => $extractedContent->getImage(),
+                            'medium' => 'image',
+                            'type' => \FreshRSS_extension_Controller::MIME_TYPES[$ext],
+                        ]
+                    ]);
+                }
+            }
 		}
 
 		return $article;
@@ -228,7 +243,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 * @param string $unwantedElements XPath expression, see getUnwantedElementsXPath().
 	 * @throws Minz_PermissionDeniedException
 	 */
-	private function extractContent(string $url, string $title, string $unwantedElements): bool|string|null
+	private function extractContent(string $url, string $title, string $unwantedElements): bool|Content
 	{
 		if(empty($url)) {
 			return false;
@@ -243,7 +258,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return false;
 		}
 
-        return $result->getHtml();
+        return $result;
 	}
 
 	/**
