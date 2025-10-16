@@ -1,16 +1,17 @@
-# Article Full Text FreshRSS Extension
+# Article Full Text FreshRSS Extension - Graby branch
 
-This FreshRSS extension uses the [Fivefilters Readability.php library](https://github.com/fivefilters/readability.php) to extract the full text of an article. Most importantly, it does **not** require any docker containers or external services to work.
+This FreshRSS extension uses the [Graby](https://github.com/j0k3r/graby) library for fetching full article contents, which is based on [full-text-rss by fivefilters](https://bitbucket.org/fivefilters/full-text-rss). This leads to a lot better results than using [Fivefilters Readability.php library](https://github.com/fivefilters/readability.php), as `full-text-rss` comes with a large collection of site-specific extraction rules and processes Open Graph HTML tags to extract article images.
+It does **not** require any docker containers or external services to work.
 
 ## Features
-- Extracts full article content using [Readability.php library by Fivefilters](https://github.com/fivefilters/readability.php)
+- Extracts full article content using [Graby](https://github.com/j0k3r/graby)
 - Works without any external services
 - Preserves original formatting when possible
 - Leaves out the headline of the web page if it repeats the article title, which FreshRSS already displays
 
 ## Requirements
-- FreshRSS 1.29+ (for older versions, use [version 0.7](https://github.com/Niehztog/freshrss-af-readability/tree/246e652) of this extension)
 - PHP 8.1+
+- ext-tidy
 - ext-dom
 - ext-xml
 - ext-curl
@@ -67,9 +68,9 @@ The selector is applied to the original web page as well as to the extracted art
 
 ### Articles on your local network
 
-From version 1.30, FreshRSS refuses to contact internal addresses such as `127.0.0.1` or `192.168.1.10`. This also applies to the articles fetched by this extension, so that a feed cannot use it to read pages from your network.
+Graby does not contact internal addresses such as `127.0.0.1` or `192.168.1.10`, nor any ports other than 80, 443 and 8080. This way, a feed cannot use the extension to read pages from your network.
 
-If you follow a feed whose articles are on your own network, add their host and port (e.g. `192.168.1.10:8080`) to the internal host allowlist in FreshRSS under "Administration" → "System configuration", see the [FreshRSS documentation](https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html). Older versions of FreshRSS do not have this protection.
+FreshRSS's internal host allowlist has no effect on Graby. If you follow a feed whose articles are on your own network, they keep the content provided by the feed.
 
 ## Usage Notes
 
@@ -85,8 +86,6 @@ To reprocess existing articles:
 Some web servers temporarily block too many subsequent HTTP requests from the same IP address. In the case of af_readability, the plugin tries to fetch multiple URLs from all new feed items one after the other without delay. This is often the reason why some article contents are not displayed properly.
 
 An article whose web page cannot be fetched keeps the content provided by the feed. The extension does not try again later.
-
-If a web server answers one of your feeds with HTTP 429 (Too Many Requests) or 503, FreshRSS does not contact it again for a while. The extension cannot fetch articles from this server either during that time. The other way round, FreshRSS continues to refresh your feeds if only an article is answered this way.
 
 ## Troubleshooting
 
