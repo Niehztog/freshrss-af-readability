@@ -208,7 +208,6 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 		$url = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL) ?: $url;
 		$contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-		curl_close($ch);
 
 		if (!is_string($response)) {
 			return false;
