@@ -63,7 +63,12 @@ class Af_ReadabilityExtension extends Minz_Extension
 			// Setting the content resets it. Unless it is restored, the article counts as updated and
 			// is fetched again on every refresh.
 			$hash = $article->hash();
-			$article->_content($extractedContent->getHtml());
+
+			// Emit non-ASCII as HTML numeric entities so the stored markup is pure
+			// ASCII and survives charset handling further down the FreshRSS pipeline,
+			// where raw UTF-8 bytes were being re-interpreted as Latin-1 and re-encoded,
+			// turning punctuation like ’ and … into "â" + invisible chars (issue #11).
+			$article->_content(mb_encode_numericentity($extractedContent->getHtml(), [0x80, 0x10FFFF, 0, 0x10FFFF], 'UTF-8'));
 			$article->_hash($hash);
 
 			// With "CSS selector of the elements to remove" set, FreshRSS keeps the feed's content in
