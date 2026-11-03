@@ -227,6 +227,14 @@ class Af_ReadabilityExtension extends Minz_Extension
 		$fetchDiagnostics = 'HTTP ' . $httpCode . ', ' . strlen($response) . ' bytes'
 			. ('' !== $contentType ? ', ' . $contentType : '');
 
+		// Error and bot-challenge pages (403, 404, 429, 503, ...) often carry enough text for
+		// Readability's fallback to return them as the article, replacing the feed's content
+		// with "Checking your browser..." and the like. Keep the feed's content instead.
+		if ($httpCode < 200 || $httpCode >= 300) {
+			Minz_Log::warning('af-readability: unable to fetch ' . $url . ' (' . $fetchDiagnostics . ')');
+			return false;
+		}
+
 		$response = $this->ensureUtf8($response, $contentType);
 
 		try {
