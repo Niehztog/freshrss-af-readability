@@ -2,7 +2,7 @@
 	"name": "Af_Readability",
 	"author": "niehztog",
 	"description": "Try to inline article content using Readability",
-	"version": "0.5",
+	"version": "0.6",
 	"entrypoint": "Af_Readability",
 	"type": "user"
 }

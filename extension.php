@@ -192,6 +192,11 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return false;
 		}
 		curl_setopt($ch, CURLOPT_URL, $url);
+		// The article link comes from the feed. By default cURL accepts every scheme it was
+		// built with, so a feed could point the extension at local files (file://) or at
+		// non-HTTP services (gopher://, dict://, ...). This also applies to redirects.
+		// The bitmask form is used because CURLOPT_PROTOCOLS_STR does not exist in PHP 8.1.
+		curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 		curl_setopt($ch, CURLOPT_USERAGENT, FRESHRSS_USERAGENT);
@@ -204,17 +209,33 @@ class Af_ReadabilityExtension extends Minz_Extension
 		curl_setopt($ch, CURLOPT_MAXFILESIZE, 1024 * 1024 * 2);
 		$response = curl_exec($ch);
 		if (curl_errno($ch)) {
+			// Timeouts, the size limit and DNS/TLS errors would otherwise fail silently.
+			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . curl_error($ch));
 			return false;
 		}
 		$url = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL) ?: $url;
 		$contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-		curl_close($ch);
+		$contentType = is_string($contentType) ? $contentType : '';
+		$httpCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
 
 		if (!is_string($response)) {
 			return false;
 		}
 
-		$response = $this->ensureUtf8($response, is_string($contentType) ? $contentType : '');
+		// Summarises the response for the log, so that a page Readability cannot parse can be
+		// told apart from a request the site blocked (e.g. "HTTP 403, 5120 bytes, text/html").
+		$fetchDiagnostics = 'HTTP ' . $httpCode . ', ' . strlen($response) . ' bytes'
+			. ('' !== $contentType ? ', ' . $contentType : '');
+
+		// Error and bot-challenge pages (403, 404, 429, 503, ...) often carry enough text for
+		// Readability's fallback to return them as the article, replacing the feed's content
+		// with "Checking your browser..." and the like. Keep the feed's content instead.
+		if ($httpCode < 200 || $httpCode >= 300) {
+			Minz_Log::warning('af-readability: unable to fetch ' . $url . ' (' . $fetchDiagnostics . ')');
+			return false;
+		}
+
+		$response = $this->ensureUtf8($response, $contentType);
 
 		try {
 			$r = new Readability(new Configuration([
@@ -249,7 +270,8 @@ class Af_ReadabilityExtension extends Minz_Extension
 			}
 		}
 		catch(\Throwable $t) {
-			Minz_Log::warning('af-readability: ' . $t->getMessage());
+			Minz_Log::warning('af-readability: unable to extract content from ' . $url
+				. ' (' . $fetchDiagnostics . '): ' . $t->getMessage());
 			return false;
 		}
 
