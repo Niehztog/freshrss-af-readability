@@ -204,16 +204,25 @@ class Af_ReadabilityExtension extends Minz_Extension
 		curl_setopt($ch, CURLOPT_MAXFILESIZE, 1024 * 1024 * 2);
 		$response = curl_exec($ch);
 		if (curl_errno($ch)) {
+			// Timeouts, the size limit and DNS/TLS errors would otherwise fail silently.
+			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . curl_error($ch));
 			return false;
 		}
 		$url = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL) ?: $url;
 		$contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+		$contentType = is_string($contentType) ? $contentType : '';
+		$httpCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
 
 		if (!is_string($response)) {
 			return false;
 		}
 
-		$response = $this->ensureUtf8($response, is_string($contentType) ? $contentType : '');
+		// Summarises the response for the log, so that a page Readability cannot parse can be
+		// told apart from a request the site blocked (e.g. "HTTP 403, 5120 bytes, text/html").
+		$fetchDiagnostics = 'HTTP ' . $httpCode . ', ' . strlen($response) . ' bytes'
+			. ('' !== $contentType ? ', ' . $contentType : '');
+
+		$response = $this->ensureUtf8($response, $contentType);
 
 		try {
 			$r = new Readability(new Configuration([
@@ -248,7 +257,8 @@ class Af_ReadabilityExtension extends Minz_Extension
 			}
 		}
 		catch(\Throwable $t) {
-			Minz_Log::warning('af-readability: ' . $t->getMessage());
+			Minz_Log::warning('af-readability: unable to extract content from ' . $url
+				. ' (' . $fetchDiagnostics . '): ' . $t->getMessage());
 			return false;
 		}
 
