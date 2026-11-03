@@ -192,6 +192,11 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return false;
 		}
 		curl_setopt($ch, CURLOPT_URL, $url);
+		// The article link comes from the feed. By default cURL accepts every scheme it was
+		// built with, so a feed could point the extension at local files (file://) or at
+		// non-HTTP services (gopher://, dict://, ...). This also applies to redirects.
+		// The bitmask form is used because CURLOPT_PROTOCOLS_STR does not exist in PHP 8.1.
+		curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 		curl_setopt($ch, CURLOPT_USERAGENT, FRESHRSS_USERAGENT);
