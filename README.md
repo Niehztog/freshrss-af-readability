@@ -68,7 +68,7 @@ If the extracted articles of a feed contain elements you do not want, such as ic
 2. In the "Advanced" section, fill in "CSS selector of the elements to remove", e.g. `aside, .share-bar, img[src$=".svg"]`
 3. Click "Submit" to apply your settings
 
-The selector is applied to the original web page as well as to the extracted article, so you can use the class names shown by the developer tools of your browser. Like the plugin itself, it only affects articles fetched from then on.
+The selector is applied to the original web page, so you can use the class names shown by the developer tools of your browser. Like the plugin itself, it only affects articles fetched from then on.
 
 ### Articles on your local network
 

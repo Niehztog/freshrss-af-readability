@@ -2,6 +2,8 @@
 
 use Graby\Content;
 use Graby\Graby;
+use Graby\SiteConfig\ConfigBuilder;
+use Graby\SiteConfig\SiteConfig;
 use \Masterminds\HTML5;
 
 // FreshRSS loads all extension folders, even those of disabled extensions. If there are two copies of this
@@ -256,7 +258,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 
         try {
             // By default, Graby returns a message instead of the article if it cannot extract any content.
-            $graby = new Graby(['error_message' => '']);
+            $graby = new Graby(['error_message' => ''], null, $this->createConfigBuilder($unwantedElements));
             $result = $graby->fetchContent($url);
         }
 		catch(\Throwable $t) {
@@ -279,6 +281,36 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 
         return $result;
+	}
+
+	/**
+	 * Lets Graby remove the unwanted elements from the page, along with those named by its site configs.
+	 *
+	 * @param string $unwantedElements XPath expression, see getUnwantedElementsXPath().
+	 * @return ConfigBuilder|null null for Graby's default.
+	 */
+	private function createConfigBuilder(string $unwantedElements): ?ConfigBuilder
+	{
+		if ('' === $unwantedElements) {
+			return null;
+		}
+
+		return new class($unwantedElements) extends ConfigBuilder {
+			public function __construct(private readonly string $unwantedElements)
+			{
+				parent::__construct();
+			}
+
+			public function buildForHost(string $host, bool $addToCache = true): SiteConfig
+			{
+				$siteConfig = parent::buildForHost($host, $addToCache);
+				// Graby caches this object, so it may already have been extended.
+				if (!in_array($this->unwantedElements, $siteConfig->strip, true)) {
+					$siteConfig->strip[] = $this->unwantedElements;
+				}
+				return $siteConfig;
+			}
+		};
 	}
 
 	/**
