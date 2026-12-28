@@ -679,17 +679,17 @@
         },
         {
             "name": "j0k3r/php-readability",
-            "version": "1.3.0",
-            "version_normalized": "1.3.0.0",
+            "version": "1.3.2",
+            "version_normalized": "1.3.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/j0k3r/php-readability.git",
-                "reference": "774363e18df0c00f1b640f60f46536c867ef143d"
+                "reference": "8d1b00eb25000bc387c79c782b61d998781d6c8c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/j0k3r/php-readability/zipball/774363e18df0c00f1b640f60f46536c867ef143d",
-                "reference": "774363e18df0c00f1b640f60f46536c867ef143d",
+                "url": "https://api.github.com/repos/j0k3r/php-readability/zipball/8d1b00eb25000bc387c79c782b61d998781d6c8c",
+                "reference": "8d1b00eb25000bc387c79c782b61d998781d6c8c",
                 "shasum": ""
             },
             "require": {
@@ -706,7 +706,7 @@
             "suggest": {
                 "ext-tidy": "Used to clean up given HTML and to avoid problems with bad HTML structure."
             },
-            "time": "2025-09-26T19:40:38+00:00",
+            "time": "2026-11-27T09:23:09+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -753,7 +753,7 @@
             ],
             "support": {
                 "issues": "https://github.com/j0k3r/php-readability/issues",
-                "source": "https://github.com/j0k3r/php-readability/tree/1.3.0"
+                "source": "https://github.com/j0k3r/php-readability/tree/1.3.2"
             },
             "funding": [
                 {

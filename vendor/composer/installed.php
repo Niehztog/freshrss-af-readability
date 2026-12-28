@@ -100,9 +100,9 @@
             'dev_requirement' => false,
         ),
         'j0k3r/php-readability' => array(
-            'pretty_version' => '1.3.0',
-            'version' => '1.3.0.0',
-            'reference' => '774363e18df0c00f1b640f60f46536c867ef143d',
+            'pretty_version' => '1.3.2',
+            'version' => '1.3.2.0',
+            'reference' => '8d1b00eb25000bc387c79c782b61d998781d6c8c',
             'type' => 'library',
             'install_path' => __DIR__ . '/../j0k3r/php-readability',
             'aliases' => array(),
