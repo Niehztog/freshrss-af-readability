@@ -255,11 +255,26 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 
         try {
-            $graby = new Graby();
+            // By default, Graby returns a message instead of the article if it cannot extract any content.
+            $graby = new Graby(['error_message' => '']);
             $result = $graby->fetchContent($url);
         }
 		catch(\Throwable $t) {
 			Minz_Log::warning('af-readability: unable to extract content from ' . $url . ': ' . $t->getMessage());
+			return false;
+		}
+
+		// Graby extracts error and bot-challenge pages (403, 404, 429, 503, ...) like any other page.
+		// Keep the feed's content instead of replacing it with "Checking your browser..." and the like.
+		$status = $result->getEffectiveResponse()->getResponse()->getStatusCode();
+		if ($status < 200 || $status >= 300) {
+			// Graby also uses status 500 if there was no response at all, e.g. because of a timeout.
+			Minz_Log::warning('af-readability: unable to fetch ' . $url
+				. ' (HTTP ' . $status . (500 === $status ? ' or no response' : '') . ')');
+			return false;
+		}
+		if ('' === trim($result->getHtml())) {
+			Minz_Log::warning('af-readability: unable to extract content from ' . $url);
 			return false;
 		}
 
