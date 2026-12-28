@@ -70,7 +70,12 @@ class Af_ReadabilityExtension extends Minz_Extension
 		$contentTest = is_string($extractedContent) ? trim(strip_tags($extractedContent)) : null;
 
 		if (!empty($contentTest)) {
+			// FreshRSS detects updated articles by comparing this hash with that of the feed's entry.
+			// Setting the content resets it. Unless it is restored, the article counts as updated and
+			// is fetched again on every refresh.
+			$hash = $article->hash();
 			$article->_content((string)$extractedContent);
+			$article->_hash($hash);
 
 			// With "CSS selector of the elements to remove" set, FreshRSS keeps the feed's content in
 			// this attribute and starts over from it whenever the article is updated or reloaded,
