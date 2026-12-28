@@ -7,6 +7,7 @@ declare(strict_types=1);
 
     <div>
 		<p>Shown below are the feeds for which full-text extraction will be applied using the Readability library. The extension will automatically process new articles as they are fetched. Existing articles won't be reprocessed automatically. To reprocess previous articles, you'll need to delete and refetch them. Remember to click <b>Submit</b> to save your changes</p>
+		<p>Unwanted elements, such as icons or a second headline, can be removed from the extracted articles with the option <i><?php echo _t('sub.feed.css_path_filter') ?></i> in the settings of the respective feed.</p>
 
 		<?php
 		foreach ($this->getCategories() as $c) {

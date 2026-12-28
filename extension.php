@@ -54,8 +54,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 	{
 		$this->loadConfigValues();
 		$feedId = $article->feedId();
+		$feed = $article->feed();
 
-		$categoryId = $article->feed()?->category()?->id();
+		$categoryId = $feed?->category()?->id();
 
 		if (!array_key_exists($feedId, $this->configFeeds)
 			&& (null === $categoryId || !array_key_exists($categoryId, $this->configCategories))
@@ -63,15 +64,61 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return $article;
 		}
 
-		$extractedContent = $this->extractContent($article->link());
+		$unwantedElements = null === $feed ? '' : $this->getUnwantedElementsXPath($feed);
+		$extractedContent = $this->extractContent($article->link(), $article->title(), $unwantedElements);
 
 		$contentTest = is_string($extractedContent) ? trim(strip_tags($extractedContent)) : null;
 
 		if (!empty($contentTest)) {
 			$article->_content((string)$extractedContent);
+
+			// With "CSS selector of the elements to remove" set, FreshRSS keeps the feed's content in
+			// this attribute and starts over from it whenever the article is updated or reloaded,
+			// which would discard the full text. The attribute has another purpose if FreshRSS's own
+			// full content retrieval is enabled as well.
+			if ('' === trim($feed?->pathEntries() ?? '')) {
+				$article->_attribute('original_content');
+			}
 		}
 
 		return $article;
+	}
+
+	/**
+	 * Translates FreshRSS's per-feed option "CSS selector of the elements to remove" to XPath.
+	 *
+	 * FreshRSS applies that option before the entry_before_insert hook, that is to the content which
+	 * this extension replaces. It has to be applied to the extracted article separately.
+	 *
+	 * @return string an empty string if there is nothing to remove or the selector is not usable.
+	 * @throws Minz_PermissionDeniedException
+	 */
+	private function getUnwantedElementsXPath(FreshRSS_Feed $feed): string
+	{
+		$selector = trim($feed->attributeString('path_entries_filter') ?? '', ', ');
+		if ('' === $selector) {
+			return '';
+		}
+
+		try {
+			// Bundled with FreshRSS, which spells the namespace Gt or GT depending on its version. This
+			// only matters to FreshRSS's autoloader, PHP itself ignores the case of loaded classes.
+			class_exists('Gt\CssXPath\Translator');
+			$expression = (new \GT\CssXPath\Translator($selector, '//'))->asXPath();
+		}
+		catch(\Throwable $t) {
+			$expression = '';
+		}
+
+		// Selectors the translator cannot handle mostly result in an invalid expression, for which
+		// query() raises a warning and returns false.
+		if ('' === $expression || false === @(new DOMXPath(new DOMDocument()))->query($expression)) {
+			Minz_Log::warning('af-readability: ignoring unsupported CSS selector of the elements to remove for feed '
+				. $feed->name() . ': ' . $selector);
+			return '';
+		}
+
+		return $expression;
 	}
 
 	/** @return array<int,FreshRSS_Feed> */
@@ -179,9 +226,11 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
+	 * @param string $title title of the article as provided by FreshRSS, i.e. HTML-encoded.
+	 * @param string $unwantedElements XPath expression, see getUnwantedElementsXPath().
 	 * @throws Minz_PermissionDeniedException
 	 */
-	private function extractContent(string $url): bool|string|null
+	private function extractContent(string $url, string $title, string $unwantedElements): bool|string|null
 	{
 		if(empty($url)) {
 			return false;
@@ -243,7 +292,15 @@ class Af_ReadabilityExtension extends Minz_Extension
 				'OriginalURL' => $url,
 			]));
 
-			if ($r->parse($response)) {
+			// Filter the page before Readability processes it: class names and most of the page
+			// structure, which selectors usually refer to, are gone afterwards.
+			$r->loadHTML($response);
+			$page = $r->getDOMDocument(false);
+			if (null !== $page) {
+				$this->removeElements($page, $unwantedElements);
+			}
+
+			if ($r->parse()) {
 				$content = $r->getContent();
 				if (!is_string($content)) {
 					return $content;
@@ -252,7 +309,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 				// Must run after parse(): Readability reads <base href> while loading the
 				// document and needs it to resolve relative URLs. Stripping it any earlier
 				// would silently break every relative link and image in the article.
-				$content = $this->sanitizeContent($content);
+				$content = $this->sanitizeContent($content, $title, $unwantedElements);
 				if (!is_string($content)) {
 					return false;
 				}
@@ -312,8 +369,77 @@ class Af_ReadabilityExtension extends Minz_Extension
 		return is_string($stripped) ? $stripped : $converted;
 	}
 
+	private function removeElements(DOMDocument $document, string $expression): void
+	{
+		if ('' === $expression) {
+			return;
+		}
+
+		/** @var DOMNodeList<DOMElement>|false $nodes */
+		$nodes = (new DOMXPath($document))->query($expression);
+		if (false !== $nodes) {
+			foreach (iterator_to_array($nodes) as $node) {
+				$node->parentNode?->removeChild($node);
+			}
+		}
+	}
+
 	/**
-	 * Removes document-level and active elements from extracted content.
+	 * Removes the page's own headline, because FreshRSS already displays the title of the article.
+	 *
+	 * Readability does so as well, but only for the first match on the page. Sites which repeat the
+	 * title in an <h1> of the breadcrumb navigation keep their actual headline (issue #13).
+	 */
+	private function removeRepeatedTitle(DOMXPath $xpath, DOMNode $content, string $title): void
+	{
+		/** @var DOMNodeList<DOMElement>|false $nodes */
+		$nodes = $xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6'
+			. ' or self::p[string-length(normalize-space()) > 150]]', $content);
+		if (false === $nodes) {
+			return;
+		}
+
+		foreach (iterator_to_array($nodes) as $node) {
+			// The first longer paragraph marks the beginning of the text. From there on, a heading
+			// that resembles the title rather belongs to a section of the article.
+			if ('p' === $node->nodeName) {
+				break;
+			}
+			if ($this->repeatsTitle($node->textContent, $title)) {
+				$node->parentNode?->removeChild($node);
+			}
+		}
+	}
+
+	/**
+	 * Tells whether a heading is the title of the article, give or take a kicker or a suffix.
+	 */
+	private function repeatsTitle(string $heading, string $title): bool
+	{
+		// Only compare letters and digits. Where the feed has "Kicker: Headline", the page usually has
+		// two elements without any punctuation or even whitespace in between.
+		$normalize = static fn(string $text): string =>
+			mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', '', $text) ?? '');
+
+		$heading = $normalize($heading);
+		$title = $normalize(html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+		if ('' === $heading || '' === $title) {
+			return false;
+		}
+
+		// Text following the title makes it a different heading ("Version 2.1" / "Version 2.1.3").
+		if (!str_contains($title, $heading) && !str_ends_with($heading, $title)) {
+			return false;
+		}
+
+		// Do not mistake a single word of the title for the title.
+		$lengths = [mb_strlen($heading), mb_strlen($title)];
+		return 2 * min($lengths) >= max($lengths);
+	}
+
+	/**
+	 * Removes document-level and active elements from extracted content, as well as the elements
+	 * the user does not want and the repeated title.
 	 *
 	 * Operates on the parsed DOM rather than the serialized string: the HTML5 serializer does
 	 * not escape '>' inside attribute values, so a regex that chops at the first '>' can turn an
@@ -327,7 +453,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 * @return false|string false when the content cannot be sanitized, so that the caller keeps
 	 *                      the original feed content instead of storing unsanitized markup.
 	 */
-	private function sanitizeContent(string $html): bool|string
+	private function sanitizeContent(string $html, string $title, string $unwantedElements): bool|string
 	{
 		if ('' === trim($html)) {
 			return false;
@@ -370,6 +496,10 @@ class Af_ReadabilityExtension extends Minz_Extension
 					}
 				}
 			}
+
+			// Once more, for selectors that refer to the article as displayed in FreshRSS.
+			$this->removeElements($document, $unwantedElements);
+			$this->removeRepeatedTitle($xpath, $wrapper, $title);
 
 			$sanitized = '';
 			foreach ($wrapper->childNodes as $child) {

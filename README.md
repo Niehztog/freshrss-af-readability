@@ -6,6 +6,7 @@ This FreshRSS extension uses the [Fivefilters Readability.php library](https://g
 - Extracts full article content using [Readability.php library by Fivefilters](https://github.com/fivefilters/readability.php)
 - Works entirely client-side (no external services required)
 - Preserves original formatting when possible
+- Leaves out the headline of the web page if it repeats the article title, which FreshRSS already displays
 
 ## Requirements
 - PHP 8.1+
@@ -52,6 +53,16 @@ This FreshRSS extension uses the [Fivefilters Readability.php library](https://g
 3. Click the gear/settings icon next to the extension name
 4. Activate the checkbox for the feeds for which you want the plugin to fetch full article contents
 5. Click "Save" to apply your settings
+
+### Removing unwanted elements
+
+If the extracted articles of a feed contain elements you do not want, such as icons, teasers or a second headline, remove them with FreshRSS's own option:
+
+1. Open the settings of the feed in FreshRSS
+2. In the "Advanced" section, fill in "CSS selector of the elements to remove", e.g. `aside, .share-bar, img[src$=".svg"]`
+3. Click "Submit" to apply your settings
+
+The selector is applied to the original web page as well as to the extracted article, so you can use the class names shown by the developer tools of your browser. Like the plugin itself, it only affects articles fetched from then on.
 
 ## Usage Notes
 
