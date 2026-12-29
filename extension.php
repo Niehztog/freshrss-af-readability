@@ -545,7 +545,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 */
 	private function unwrapElements(DOMXPath $xpath): void
 	{
-		$allowedElements = (new FreshRSS_SimplePieCustom())->sanitize->allowed_html_elements_with_attributes;
+		// Before version 1.28, FreshRSS has no list of allowed elements and is not affected.
+		$allowedElements = class_exists('FreshRSS_SimplePieCustom')
+			? (new FreshRSS_SimplePieCustom())->sanitize->allowed_html_elements_with_attributes : [];
 		if ([] === $allowedElements) {
 			return;
 		}
