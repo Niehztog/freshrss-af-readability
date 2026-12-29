@@ -2,9 +2,18 @@
 
 use Graby\Content;
 use Graby\Graby;
+use Graby\HttpClient\Plugin\CookiePlugin;
 use Graby\SiteConfig\ConfigBuilder;
 use Graby\SiteConfig\SiteConfig;
+use GuzzleHttp\Psr7\Utils;
+use Http\Client\Common\Plugin;
+use Http\Client\Common\PluginClient;
+use Http\Discovery\Psr18ClientDiscovery;
+use Http\Message\CookieJar;
+use Http\Promise\Promise;
 use \Masterminds\HTML5;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 
 // FreshRSS loads all extension folders, even those of disabled extensions. If there are two copies of this
 // one, for example after renaming the folder, declaring the class again would make FreshRSS unusable.
@@ -264,7 +273,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 				// FreshRSS filters the article, see sanitizeContent(). Before version 1.28, its filter is a function
 				// and less strict. Otherwise, do without the one of Graby, because it loses tables, for example.
 				'xss_filter' => function_exists('sanitizeHTML'),
-			], null, $this->createConfigBuilder($unwantedElements));
+			], $this->createHttpClient(), $this->createConfigBuilder($unwantedElements));
 			$result = $graby->fetchContent($url);
 		}
 		catch(\Throwable $t) {
@@ -323,7 +332,40 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
-	 * Converts a page to UTF-8, the only encoding which Readability's HTML5 parser can handle.
+	 * Creates the same HTTP client as Graby, except that it converts web pages to UTF-8.
+	 *
+	 * Graby would do so later, but it garbles UTF-8 pages which do not declare their encoding, for example.
+	 */
+	private function createHttpClient(): PluginClient
+	{
+		$convertPage = function (ResponseInterface $response): ResponseInterface {
+			$contentType = $response->getHeaderLine('Content-Type');
+			// Graby also reads PDF files.
+			if (1 !== preg_match('~^\s*(?:$|text/|application/(?:xhtml\+)?xml)~i', $contentType)) {
+				return $response;
+			}
+			$page = $this->ensureUtf8((string)$response->getBody(), $contentType);
+			return $response->withBody(Utils::streamFor($page))
+				->withHeader('Content-Type', (explode(';', $contentType)[0] ?: 'text/html') . '; charset=utf-8');
+		};
+
+		return new PluginClient(Psr18ClientDiscovery::find(), [
+			new CookiePlugin(new CookieJar()),
+			new class($convertPage) implements Plugin {
+				public function __construct(private readonly \Closure $convertPage)
+				{
+				}
+
+				public function handleRequest(RequestInterface $request, callable $next, callable $first): Promise
+				{
+					return $next($request)->then($this->convertPage);
+				}
+			},
+		]);
+	}
+
+	/**
+	 * Converts a page to UTF-8.
 	 *
 	 * Like browsers, this looks for the encoding in the byte order mark, the HTTP header and the page itself,
 	 * in this order. UTF-8 is passed through untouched to avoid double-encoding (issue #11).
