@@ -541,6 +541,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			// Once more, for selectors that refer to the article as displayed in FreshRSS.
 			$this->removeElements($document, $unwantedElements);
 			$this->removeRepeatedTitle($xpath, $wrapper, $title);
+			$this->unwrapElements($xpath);
 			$this->prepareMedia($xpath);
 
 			$sanitized = '';
@@ -559,6 +560,34 @@ class Af_ReadabilityExtension extends Minz_Extension
 			$sanitized) ?? $sanitized;
 
 		return '' === trim($sanitized) ? false : $sanitized;
+	}
+
+	/**
+	 * Replaces elements which FreshRSS does not allow, such as custom elements, with their content.
+	 *
+	 * The sanitizer does so as well, but encodes the text in them twice: readers would see "&quot;" instead of
+	 * quotation marks. Before version 1.30, it also reverses the order of their content.
+	 */
+	private function unwrapElements(DOMXPath $xpath): void
+	{
+		$allowedElements = (new FreshRSS_SimplePieCustom())->sanitize->allowed_html_elements_with_attributes;
+		if ([] === $allowedElements) {
+			return;
+		}
+
+		// The sanitizer removes these along with their content.
+		$allowedElements += array_flip(['script', 'style', 'svg', 'math', 'template', 'annotation', 'annotation-xml',
+			'malignmark', 'mglyph']);
+		foreach ($this->getElements($xpath, '/*//*') as $element) {
+			$parent = $element->parentNode;
+			if (null === $parent || isset($allowedElements[$element->nodeName])) {
+				continue;
+			}
+			while (null !== $element->firstChild) {
+				$parent->insertBefore($element->firstChild, $element);
+			}
+			$parent->removeChild($element);
+		}
 	}
 
 	/**

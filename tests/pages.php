@@ -60,6 +60,11 @@ $pages = [
 		'reject' => ['alert', 'color: red', 'Other title', '<base', '<meta http-equiv="', '<style', 'display: none',
 			'Not displayed'],
 	],
+	'elements that FreshRSS does not allow' => [
+		'body' => $page('<x-note>A "note" on <b>R&amp;D</b></x-note><div><x-box><x-note>It\'s "nested"</x-note></x-box></div>'),
+		'expect' => ['A "note" on <b>R&amp;D</b>', 'It\'s "nested"'],
+		'reject' => ['<x-'],
+	],
 	'A headline which the page repeats' => [
 		'body' => $page('', '', '<h1>A headline which the page repeats</h1><h2>Another heading</h2>'
 			. '<h2>Kicker: A headline which the page repeats</h2>'),
