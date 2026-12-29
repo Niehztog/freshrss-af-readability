@@ -1,0 +1,23 @@
+# Expects a copy of FreshRSS in the folder "freshrss" next to the one of the extension
+parameters:
+	phpVersion:
+		min: 80100
+		max: 80599
+	level: 8
+	fileExtensions:
+		- php
+		- phtml
+	paths:
+		- ../extension.php
+		- ../configure.phtml
+		- ../i18n
+	scanDirectories:
+		- ../vendor
+		- ../../freshrss/app
+		- ../../freshrss/lib
+	scanFiles:
+		- ../../freshrss/constants.php
+	treatPhpDocTypesAsCertain: false
+	ignoreErrors:
+		# method_exists() for methods which only the latest version of FreshRSS has
+		- identifier: function.alreadyNarrowedType

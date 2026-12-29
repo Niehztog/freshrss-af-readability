@@ -1,0 +1,7 @@
+# Not part of the zip file of a release
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/composer.json export-ignore
+/composer.lock export-ignore
+/tests export-ignore

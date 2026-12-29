@@ -4,7 +4,7 @@ This FreshRSS extension uses the [Fivefilters Readability.php library](https://g
 
 ## Features
 - Extracts full article content using [Readability.php library by Fivefilters](https://github.com/fivefilters/readability.php)
-- Works entirely client-side (no external services required)
+- Works without any external services
 - Preserves original formatting when possible
 - Leaves out the headline of the web page if it repeats the article title, which FreshRSS already displays
 
@@ -20,40 +20,40 @@ This FreshRSS extension uses the [Fivefilters Readability.php library](https://g
 
 ## Installation
 
-### Step-by-Step Installation Guide
+1. Download [xExtension-Af_Readability.zip](https://github.com/Niehztog/freshrss-af-readability/releases/latest/download/xExtension-Af_Readability.zip) and extract it.
+2. Place the folder `xExtension-Af_Readability` in the `extensions` directory of your FreshRSS:
+   - Docker: `/var/www/FreshRSS/extensions/`
+   - Manual install: `/path/to/FreshRSS/extensions/`
+3. Make sure that the web server can read the files, e.g. with `chown -R www-data:www-data /path/to/FreshRSS/extensions/xExtension-Af_Readability`
 
-1. **Download the extension**:
-   - Clone this repository or download the ZIP file and extract it
-   - The extension folder should be named `af_readability`
+Alternatively, clone this repository, so that you can update the extension with `git pull`:
 
-2. **Copy to FreshRSS extensions folder**:
-   - Place the `af_readability` folder in your FreshRSS `extensions` directory
-   - Typical paths:
-     - Docker: `/usr/share/freshrss/extensions/`
-     - Manual install: `/path/to/FreshRSS/extensions/`
+```sh
+cd /path/to/FreshRSS/extensions
+git clone https://github.com/Niehztog/freshrss-af-readability.git xExtension-Af_Readability
+```
 
-3. **Set proper permissions**:
-   - Ensure the web server has read access to the extension files
-   - Example: `chown -R www-data:www-data /path/to/extensions/af_readability`
+### Updating
+
+Replace the folder with the one of the new version. FreshRSS keeps your settings.
+
+This guide used to recommend the folder name `af_readability`. If you switch to `xExtension-Af_Readability`, **delete the old folder**. Otherwise, FreshRSS continues to use the version in there.
 
 ## Activation
 
-1. **Log in** to your FreshRSS instance as an administrator
-2. **Navigate** to the "System configuration" section in the admin panel
-3. **Click** on the "Extensions" tab
-4. **Find** "Af_Readability" in the list of available extensions
-5. **Click** the toggle switch to enable the extension
-6. **Click** "Save" to apply changes
+Each user enables the extension for themselves. This does not require an administrator.
+
+1. **Open** the menu in the upper right corner of FreshRSS and click "Extensions" in the "Configuration" section
+2. **Find** "Af_Readability" in the list of user extensions
+3. **Click** the toggle switch to enable the extension
 
 ## Configuration
 
 ### Enabling the plugin for a feed
 
-1. After activation, go back to the "Extensions" tab in System configuration
-2. Find "Af_Readability" in the list of active extensions
-3. Click the gear/settings icon next to the extension name
-4. Activate the checkbox for the feeds for which you want the plugin to fetch full article contents
-5. Click "Save" to apply your settings
+1. Click the gear icon next to "Af_Readability" in the list of extensions
+2. Activate the checkbox for the feeds or categories for which you want the plugin to fetch full article contents
+3. Click "Submit" to apply your settings
 
 ### Removing unwanted elements
 
@@ -69,7 +69,7 @@ The selector is applied to the original web page as well as to the extracted art
 
 From version 1.30, FreshRSS refuses to contact internal addresses such as `127.0.0.1` or `192.168.1.10`. This also applies to the articles fetched by this extension, so that a feed cannot use it to read pages from your network.
 
-If you follow a feed whose articles are on your own network, add their host and port (e.g. `192.168.1.10:8080`) to the internal host allowlist in FreshRSS under "Settings" → "System configuration", see the [FreshRSS documentation](https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html). Older versions of FreshRSS do not have this protection.
+If you follow a feed whose articles are on your own network, add their host and port (e.g. `192.168.1.10:8080`) to the internal host allowlist in FreshRSS under "Administration" → "System configuration", see the [FreshRSS documentation](https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html). Older versions of FreshRSS do not have this protection.
 
 ## Usage Notes
 
@@ -95,8 +95,25 @@ If a web server answers one of your feeds with HTTP 429 (Too Many Requests) or 5
   - Try deleting and refetching articles as described above
   - Check FreshRSS protocol for error messages related to the plugin
 
+## Development
+
+The automated tests install the extension in an unused copy of FreshRSS and check the articles it stores. They need PHP with the extensions `curl`, `iconv` and `pdo_sqlite`:
+
+```sh
+git clone --depth 1 --branch latest https://github.com/FreshRSS/FreshRSS.git /tmp/freshrss
+php tests/run.php /tmp/freshrss
+```
+
+Translations are in the folder `i18n`. To add a language, copy `i18n/en/ext.php` to a folder with the [language code of FreshRSS](https://github.com/FreshRSS/FreshRSS/tree/edge/app/i18n).
+
+To release a version, describe it in `CHANGELOG.md`, change the number in `metadata.json` and push a tag with this number. GitHub then tests the zip file and publishes it.
+
 ## Based on:
 - [ttrss-af_readability](https://github.com/tt-rss/tt-rss-plugin-af-readability) for Tiny Tiny RSS by Andrew Dolgov
 - [xExtension-Readable](https://github.com/printfuck/xExtension-Readable) for FreshRSS by printfuck
 
 [Official FreshRSS documentation](https://freshrss.github.io/FreshRSS/en/developers/03_Backend/05_Extensions.html) on writing extensions.
+
+## License
+
+This extension is licensed under the [GNU AGPL 3.0](LICENSE), like FreshRSS and xExtension-Readable. The libraries in `vendor` have their own licenses (Apache License 2.0 and MIT License).

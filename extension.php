@@ -1,35 +1,23 @@
 <?php
-require_once __DIR__ . "/vendor/autoload.php";
 
 use \fivefilters\Readability\Readability;
 use \fivefilters\Readability\Configuration;
 use \Masterminds\HTML5;
 
+// FreshRSS loads all extension folders, even those of disabled extensions. If there are two copies of this
+// one, for example after renaming the folder, declaring the class again would make FreshRSS unusable.
+if (!class_exists('Af_ReadabilityExtension', false)) {
+
+require_once __DIR__ . '/vendor/autoload.php';
+
 class Af_ReadabilityExtension extends Minz_Extension
 {
-	/**
-	 * Elements that must never survive into stored article content.
-	 *
-	 * Readability returns the article subtree as-is, and any document-level element that the
-	 * scraped page placed inside the body is kept. Because entry_before_insert replaces the
-	 * content after FreshRSS has already sanitized the feed, these tags reach the reading view
-	 * verbatim. A single <base href> is enough to re-root every relative URL in the FreshRSS UI.
-	 *
-	 * Embeds (iframe/object/embed) are deliberately absent: Readability already removes them
-	 * except for whitelisted video providers, which users expect to keep.
-	 */
-	private const DISALLOWED_ELEMENTS = [
-		// Document-level: hijack the host page's URL resolution, redirect it, restyle it or
-		// overwrite its title.
-		'base', 'meta', 'link', 'title', 'style',
-		// Active content. Readability strips these already; repeated here so the guarantee does
-		// not depend on its heuristics.
-		'script', 'noscript', 'applet',
-		// Framesets replace the document entirely.
-		'frame', 'frameset',
-		// Inert holders whose contents are never article text.
-		'template', 'basefont',
-	];
+	/** Elements to remove along with their content. FreshRSS would keep the text they contain. */
+	private const REMOVED_ELEMENTS = ['title', 'template', 'noscript', 'applet'];
+
+	/** Addresses of the video players for which Readability keeps embedded frames. */
+	private const VIDEO_URL = '~^(?:https?:)?//(?:www\.)?(?:dailymotion\.com|youtube\.com|youtube-nocookie\.com'
+		. '|player\.vimeo\.com|v\.qq\.com|archive\.org|upload\.wikimedia\.org|player\.twitch\.tv)/~i';
 
 	/** The first version whose httpGet() works without a cache file and returns the HTTP status. */
 	private const REQUIRED_FRESHRSS_VERSION = '1.29.0';
@@ -46,6 +34,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 	public function init()
 	{
+		$this->registerTranslates();
 		$this->registerHook('entry_before_insert', array($this, 'processArticle'));
 		Minz_View::appendStyle($this->getFileUrl('style.css'));
 	}
@@ -206,6 +195,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 */
 	public function handleConfigureAction()
 	{
+		// FreshRSS also shows the settings of disabled extensions, for which it does not call init().
+		$this->registerTranslates();
+
 		$feedDAO = FreshRSS_Factory::createFeedDao();
 		$catDAO = FreshRSS_Factory::createCategoryDao();
 		$this->feeds = $feedDAO->listFeeds();
@@ -254,8 +246,8 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 		try {
 			$r = new Readability(new Configuration([
-				'FixRelativeURLs' => true,
-				'OriginalURL' => $url,
+				// Would lose the port of the web server. FreshRSS resolves the URLs, see sanitizeContent().
+				'FixRelativeURLs' => false,
 			]));
 
 			// Filter the page before Readability processes it: class names and most of the page
@@ -263,6 +255,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			$r->loadHTML($response);
 			$page = $r->getDOMDocument(false);
 			if (null !== $page) {
+				$url = $this->getBaseUrl($page, $url);
 				$this->removeElements($page, $unwantedElements);
 			}
 
@@ -272,10 +265,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 					return $content;
 				}
 
-				// Must run after parse(): Readability reads <base href> while loading the
-				// document and needs it to resolve relative URLs. Stripping it any earlier
-				// would silently break every relative link and image in the article.
-				$content = $this->sanitizeContent($content, $title, $unwantedElements);
+				$content = $this->sanitizeContent($content, $url, $title, $unwantedElements);
 				if (!is_string($content)) {
 					return false;
 				}
@@ -289,7 +279,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 				//
 				// Must stay after sanitizeContent(): that re-parses the markup, which
 				// would decode these entities straight back into raw UTF-8.
-				return mb_encode_numericentity($content, [0x80, 0x10FFFF, 0, 0x10FFFF], 'UTF-8');
+				return mb_encode_numericentity($content, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8');
 			}
 		}
 		catch(\Throwable $t) {
@@ -323,6 +313,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return null;
 		}
 
+		$contentType = '';
 		$curlOptions = [
 			CURLOPT_HTTPHEADER => [
 				'Accept: text/*',
@@ -333,12 +324,17 @@ class Af_ReadabilityExtension extends Minz_Extension
 			// therefore also limits how long a slow server can hold up the refresh.
 			CURLOPT_TIMEOUT => 15,
 			CURLOPT_MAXREDIRS => 4,
+			// httpGet() does not return the headers. This is called at the latest when the download is complete.
+			CURLOPT_NOPROGRESS => false,
+			CURLOPT_PROGRESSFUNCTION => static function (\CurlHandle $ch) use (&$contentType): int {
+				$contentType = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+				return 0;
+			},
 		];
 
-		// The type only affects how FreshRSS processes the page. For "html", it adds a <base> element with the
-		// absolute URL of the page, which Readability cannot handle: every relative link and image would
-		// break. For "xml", it merely converts the page to UTF-8.
-		$response = FreshRSS_http_Util::httpGet($url, null, 'xml', [], $curlOptions);
+		// FreshRSS converts "html" and "xml" to UTF-8, but not in all cases and without telling whether it did.
+		// It returns any type it does not know, such as "page", as sent by the server.
+		$response = FreshRSS_http_Util::httpGet($url, null, 'page', [], $curlOptions);
 		$status = $response['status'];
 
 		// Before version 1.31.1, FreshRSS does not report too many redirects as a failure.
@@ -347,13 +343,15 @@ class Af_ReadabilityExtension extends Minz_Extension
 			$reason = $response['error'] ?: ($status > 0 ? 'HTTP ' . $status : 'unknown host or refused by FreshRSS');
 			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . $reason);
 			if (429 === $status || 503 === $status) {
-				$this->endRetryAfter($response['effective_url'] ?: $url);
+				// If there was a redirect, it depends on the version of FreshRSS which of the two has to wait.
+				$this->endRetryAfter($url);
+				$this->endRetryAfter($response['effective_url']);
 			}
 			return null;
 		}
 
 		return [
-			$this->ensureUtf8($response['body']),
+			$this->ensureUtf8($response['body'], $contentType),
 			$response['effective_url'] ?: $url,
 			'HTTP ' . $status . ', ' . strlen($response['body']) . ' bytes',
 		];
@@ -382,45 +380,37 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
-	 * Normalise fetched markup to UTF-8. Readability's HTML5 parser handles UTF-8
-	 * itself (with or without a meta charset) but drops bytes from legacy encodings,
-	 * so we only convert when the page declares a non-UTF-8 charset or is not UTF-8.
-	 * UTF-8/ASCII is passed through untouched to avoid the UTF-8 -> Latin-1 -> UTF-8
-	 * double-encoding that corrupted punctuation (issue #11).
+	 * Converts a page to UTF-8, the only encoding which Readability's HTML5 parser can handle.
+	 *
+	 * Like browsers, this looks for the encoding in the byte order mark, the HTTP header and the page itself,
+	 * in this order. UTF-8 is passed through untouched to avoid double-encoding (issue #11).
 	 */
-	private function ensureUtf8(string $response): string
+	private function ensureUtf8(string $response, string $contentType): string
 	{
-		// httpGet() marks pages it has converted to UTF-8 with a BOM. A meta charset in there may still
-		// name the original encoding and must not lead to a second conversion.
 		if (str_starts_with($response, "\xEF\xBB\xBF")) {
 			return $response;
 		}
 
-		$charset = null;
-		if (preg_match('/<meta[^>]+charset\s*=\s*["\']?([\w\-]+)/i', $response, $m)
-			// httpGet() does not convert pages with an XML declaration.
-			|| preg_match('/^\s*<\?xml[^>]+encoding\s*=\s*["\']([\w\-]+)/i', $response, $m)) {
-			$charset = strtolower($m[1]);
-		} elseif (!$this->isMostlyUtf8($response)) {
-			// Before FreshRSS 1.31.1, httpGet() does not convert windows-1252 and iso-8859-1 pages whose
-			// charset is only declared in the HTTP header. Browsers assume windows-1252 here, too.
-			$charset = 'windows-1252';
+		$charset = '';
+		if (str_starts_with($response, "\xFF\xFE") || str_starts_with($response, "\xFE\xFF")) {
+			$charset = 'UTF-16';
+		} elseif (preg_match('/charset\s*=\s*["\']?([\w\-]+)/i', $contentType, $m)
+			// A page is not UTF-16 if its declaration can be read like this.
+			|| preg_match('/<meta[^>]+charset\s*=\s*["\']?(?!utf-16)([\w\-]+)/i', $response, $m)
+			|| preg_match('/^\s*<\?xml[^>]+encoding\s*=\s*["\'](?!utf-16)([\w\-]+)/i', $response, $m)) {
+			// Resolves aliases as browsers do: "iso-8859-1" is windows-1252, for instance.
+			$charset = \SimplePie\Misc::encoding($m[1]);
 		}
-		if ($charset === null
-			|| in_array($charset, ['utf-8', 'utf8', 'us-ascii', 'ascii'], true)) {
+		if ('' === $charset || 'US-ASCII' === $charset) {
+			$charset = $this->isMostlyUtf8($response) ? 'UTF-8' : 'windows-1252';
+		}
+		if ('UTF-8' === $charset) {
 			return $response;
 		}
-		if (!in_array($charset, array_map('strtolower', mb_list_encodings()), true)) {
-			return $response; // unknown charset: leave to Readability rather than risk corruption
-		}
-		$converted = mb_convert_encoding($response, 'UTF-8', $charset);
-		if (!is_string($converted) || $converted === '') {
-			return $response;
-		}
-		// Strip the now-stale meta charset so the HTML5 parser doesn't re-interpret
-		// the already-converted UTF-8 bytes with the old encoding.
-		$stripped = preg_replace('/<meta[^>]*charset[^>]*>/i', '', $converted);
-		return is_string($stripped) ? $stripped : $converted;
+
+		// Returns false for an unknown encoding.
+		$converted = \SimplePie\Misc::change_encoding($response, $charset, 'UTF-8');
+		return is_string($converted) && '' !== $converted ? $converted : $response;
 	}
 
 	/**
@@ -442,13 +432,17 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return;
 		}
 
-		/** @var DOMNodeList<DOMElement>|false $nodes */
-		$nodes = (new DOMXPath($document))->query($expression);
-		if (false !== $nodes) {
-			foreach (iterator_to_array($nodes) as $node) {
-				$node->parentNode?->removeChild($node);
-			}
+		foreach ($this->getElements(new DOMXPath($document), $expression) as $node) {
+			$node->parentNode?->removeChild($node);
 		}
+	}
+
+	/** @return array<DOMElement> */
+	private function getElements(DOMXPath $xpath, string $expression, ?DOMNode $context = null): array
+	{
+		/** @var DOMNodeList<DOMElement>|false $nodes */
+		$nodes = $xpath->query($expression, $context);
+		return false === $nodes ? [] : iterator_to_array($nodes);
 	}
 
 	/**
@@ -459,14 +453,10 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 */
 	private function removeRepeatedTitle(DOMXPath $xpath, DOMNode $content, string $title): void
 	{
-		/** @var DOMNodeList<DOMElement>|false $nodes */
-		$nodes = $xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6'
+		$nodes = $this->getElements($xpath, './/*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6'
 			. ' or self::p[string-length(normalize-space()) > 150]]', $content);
-		if (false === $nodes) {
-			return;
-		}
 
-		foreach (iterator_to_array($nodes) as $node) {
+		foreach ($nodes as $node) {
 			// The first longer paragraph marks the beginning of the text. From there on, a heading
 			// that resembles the title rather belongs to a section of the article.
 			if ('p' === $node->nodeName) {
@@ -505,22 +495,27 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
-	 * Removes document-level and active elements from extracted content, as well as the elements
-	 * the user does not want and the repeated title.
+	 * Returns the URL which the relative links of a page refer to. The page can set it with <base href>.
+	 */
+	private function getBaseUrl(DOMDocument $page, string $url): string
+	{
+		$href = (new DOMXPath($page))->evaluate('normalize-space(//base[@href]/@href)');
+		$base = is_string($href) && '' !== $href ? \SimplePie\Misc::absolutize_url($href, $url) : false;
+
+		return is_string($base) && preg_match('~^https?://~i', $base) ? $base : $url;
+	}
+
+	/**
+	 * Removes unwanted elements and the repeated title, and has FreshRSS sanitize the article.
 	 *
-	 * Operates on the parsed DOM rather than the serialized string: the HTML5 serializer does
-	 * not escape '>' inside attribute values, so a regex that chops at the first '>' can turn an
-	 * inert attribute value such as <base x="><meta http-equiv=refresh ...">  into a live
-	 * element. Parsing keeps attribute values as attribute values.
+	 * FreshRSS sanitizes the content of the feed before the entry_before_insert hook, which replaces it.
+	 * Without doing the same here, a web page could add its own markup to the reading view.
 	 *
-	 * FreshRSS sanitizes its own scraped content with FreshRSS_SimplePieCustom::sanitizeHTML(),
-	 * which was rejected here because SimplePie's default strip_htmltags list also removes
-	 * iframe/object/embed and would drop the video embeds Readability deliberately keeps.
-	 *
+	 * @param string $url URL which the relative links of the article refer to.
 	 * @return false|string false when the content cannot be sanitized, so that the caller keeps
 	 *                      the original feed content instead of storing unsanitized markup.
 	 */
-	private function sanitizeContent(string $html, string $title, string $unwantedElements): bool|string
+	private function sanitizeContent(string $html, string $url, string $title, string $unwantedElements): bool|string
 	{
 		if ('' === trim($html)) {
 			return false;
@@ -542,42 +537,62 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 			$xpath = new DOMXPath($document);
 
-			$selector = implode(' or ', array_map(
-				static fn(string $tag): string => 'self::' . $tag,
-				self::DISALLOWED_ELEMENTS
-			));
-			$nodes = $xpath->query('.//*[' . $selector . ']', $wrapper);
-			if (false !== $nodes) {
-				// Snapshot first: the node list is live and shrinks as nodes are removed.
-				foreach (iterator_to_array($nodes) as $node) {
-					$node->parentNode?->removeChild($node);
-				}
-			}
-
-			// Inline event handlers would execute in the reading view.
-			$attributes = $xpath->query('.//@*[starts-with(translate(name(), "ON", "on"), "on")]', $wrapper);
-			if (false !== $attributes) {
-				foreach (iterator_to_array($attributes) as $attribute) {
-					if ($attribute instanceof DOMAttr) {
-						$attribute->ownerElement?->removeAttributeNode($attribute);
-					}
-				}
-			}
-
+			$this->removeElements($document, '//' . implode('|//', self::REMOVED_ELEMENTS));
 			// Once more, for selectors that refer to the article as displayed in FreshRSS.
 			$this->removeElements($document, $unwantedElements);
 			$this->removeRepeatedTitle($xpath, $wrapper, $title);
+			$this->prepareMedia($xpath);
 
 			$sanitized = '';
 			foreach ($wrapper->childNodes as $child) {
 				$sanitized .= $html5->saveHTML($child);
 			}
+			$sanitized = FreshRSS_SimplePieCustom::sanitizeHTML($sanitized, $url);
 		}
 		catch(\Throwable $t) {
 			Minz_Log::warning('af-readability: unable to sanitize extracted content: ' . $t->getMessage());
 			return false;
 		}
 
+		// See prepareMedia()
+		$sanitized = preg_replace('/(<iframe (?:[^">]|"[^"]*")*)data-size="(\d+%?)x(\d+)"/', '$1width="$2" height="$3"',
+			$sanitized) ?? $sanitized;
+
 		return '' === trim($sanitized) ? false : $sanitized;
 	}
+
+	/**
+	 * Prepares embedded videos, images and links for FreshRSS's sanitizer.
+	 */
+	private function prepareMedia(DOMXPath $xpath): void
+	{
+		foreach ($this->getElements($xpath, '//iframe') as $frame) {
+			// Readability also accepts frames which merely mention a video provider, for instance in a
+			// parameter of the URL. Their page could imitate the login form of FreshRSS.
+			if (!preg_match(self::VIDEO_URL, trim($frame->getAttribute('src')))) {
+				$frame->parentNode?->removeChild($frame);
+				continue;
+			}
+
+			// The sanitizer removes the size, without which videos are tiny, but not data attributes.
+			$size = $frame->getAttribute('width') . 'x' . $frame->getAttribute('height');
+			if (preg_match('/^\d+%?x\d+$/', $size)) {
+				$frame->setAttribute('data-size', $size);
+			}
+		}
+
+		// Before version 1.31.1, the sanitizer removes "srcset".
+		foreach ($this->getElements($xpath, '//img[@srcset and not(string(@src))]') as $image) {
+			if (preg_match('/[^\s,]\S*/', $image->getAttribute('srcset'), $m)) {
+				$image->setAttribute('src', rtrim($m[0], ','));
+			}
+		}
+
+		// Before version 1.30, the sanitizer keeps links that run a script.
+		foreach ($this->getElements($xpath, '//a[starts-with(normalize-space(@href), "javascript:")]') as $link) {
+			$link->removeAttribute('href');
+		}
+	}
 }
+
+} // !class_exists
