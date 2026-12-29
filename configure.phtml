@@ -2,22 +2,23 @@
 declare(strict_types=1);
 /** @var Af_ReadabilityExtension $this */
 ?>
-<form action="<?php echo _url('extension', 'configure', 'e', urlencode($this->getName())); ?>" method="post">
+<form action="<?php echo _url('extension', 'configure', 'e', urlencode($this->getName())); ?>" method="post" data-auto-leave-validation="1">
 <input type="hidden" name="_csrf" value="<?php echo FreshRSS_Auth::csrfToken(); ?>" />
 
     <div>
-		<p>Shown below are the feeds for which full-text extraction will be applied using the Readability library. The extension will automatically process new articles as they are fetched. Existing articles won't be reprocessed automatically. To reprocess previous articles, you'll need to delete and refetch them. Remember to click <b>Submit</b> to save your changes</p>
-		<p>Unwanted elements, such as icons or a second headline, can be removed from the extracted articles with the option <i><?php echo _t('sub.feed.css_path_filter') ?></i> in the settings of the respective feed.</p>
+		<p><?php echo _t('ext.af_readability.intro', _t('gen.action.submit')) ?></p>
+		<p><?php echo _t('ext.af_readability.unwanted_elements', _t('sub.feed.css_path_filter')) ?></p>
 
 		<?php
+		// FreshRSS provides the names HTML-encoded.
 		foreach ($this->getCategories() as $c) {
 		?>
 
-			<h3><?php echo htmlspecialchars($c->name(), ENT_QUOTES, 'UTF-8') ?></h3>
+			<h3><?php echo htmlspecialchars($c->name(), ENT_QUOTES, 'UTF-8', false) ?></h3>
 			<table>
 			<tr>
 				<td class="rotate"><div><span>Readability</span></div></td>
-				<td class="rotatelast"><div><span>Feed</span></div></td>
+				<td class="rotatelast"><div><span><?php echo _t('ext.af_readability.feed') ?></span></div></td>
 			</tr>
 			<tr>
 				<td class="chckbx"> <input type="checkbox"
@@ -26,7 +27,7 @@ declare(strict_types=1);
 					name="cat_<?php echo $c->id() ?>"
 					value="1" <?php echo $this->getConfigCategories($c->id()) ? 'checked="checked"' : ''; ?> >
 				</td>
-				<td class="boldtd" >Whole Category: <?php echo htmlspecialchars($c->name(), ENT_QUOTES, 'UTF-8') ?></td>
+				<td class="boldtd" ><?php echo _t('ext.af_readability.whole_category', htmlspecialchars($c->name(), ENT_QUOTES, 'UTF-8', false)) ?></td>
 			</tr>
 
 				<?php
@@ -45,7 +46,7 @@ declare(strict_types=1);
 					>
 
 					</td>
-					<td><?php echo htmlspecialchars($f->name(), ENT_QUOTES, 'UTF-8') ?></td>
+					<td><?php echo htmlspecialchars($f->name(), ENT_QUOTES, 'UTF-8', false) ?></td>
 					</tr>
 
 				<?php

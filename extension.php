@@ -34,6 +34,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 	public function init()
 	{
+		$this->registerTranslates();
 		$this->registerHook('entry_before_insert', array($this, 'processArticle'));
 		Minz_View::appendStyle($this->getFileUrl('style.css'));
 	}
@@ -194,6 +195,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 */
 	public function handleConfigureAction()
 	{
+		// FreshRSS also shows the settings of disabled extensions, for which it does not call init().
+		$this->registerTranslates();
+
 		$feedDAO = FreshRSS_Factory::createFeedDao();
 		$catDAO = FreshRSS_Factory::createCategoryDao();
 		$this->feeds = $feedDAO->listFeeds();
