@@ -339,7 +339,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 			$reason = $response['error'] ?: ($status > 0 ? 'HTTP ' . $status : 'unknown host or refused by FreshRSS');
 			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . $reason);
 			if (429 === $status || 503 === $status) {
-				$this->endRetryAfter($response['effective_url'] ?: $url);
+				// If there was a redirect, it depends on the version of FreshRSS which of the two has to wait.
+				$this->endRetryAfter($url);
+				$this->endRetryAfter($response['effective_url']);
 			}
 			return null;
 		}
