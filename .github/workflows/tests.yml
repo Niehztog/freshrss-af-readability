@@ -1,0 +1,67 @@
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: FreshRSS ${{ matrix.freshrss }}, PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    # The development version of FreshRSS
+    continue-on-error: ${{ matrix.freshrss == 'edge' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        freshrss: [latest]
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+        include:
+          - freshrss: '1.29.0'
+            php: '8.1'
+          - freshrss: edge
+            php: '8.4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: extension
+          persist-credentials: false
+      - name: Download FreshRSS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreshRSS/FreshRSS
+          ref: ${{ matrix.freshrss }}
+          path: freshrss
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, dom, iconv, intl, mbstring, pdo_sqlite, zip
+          coverage: none
+      - run: php extension/tests/run.php freshrss
+
+  phpstan:
+    name: PHPStan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: extension
+          persist-credentials: false
+      - name: Download FreshRSS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreshRSS/FreshRSS
+          ref: latest
+          path: freshrss
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:2
+          coverage: none
+      - run: phpstan analyse --configuration extension/tests/phpstan.neon --memory-limit 1G
