@@ -100,3 +100,7 @@ If a web server answers one of your feeds with HTTP 429 (Too Many Requests) or 5
 - [xExtension-Readable](https://github.com/printfuck/xExtension-Readable) for FreshRSS by printfuck
 
 [Official FreshRSS documentation](https://freshrss.github.io/FreshRSS/en/developers/03_Backend/05_Extensions.html) on writing extensions.
+
+## License
+
+This extension is licensed under the [GNU AGPL 3.0](LICENSE), like FreshRSS and xExtension-Readable. The libraries in `vendor` have their own licenses (Apache License 2.0 and MIT License).
