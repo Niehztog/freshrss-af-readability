@@ -618,7 +618,8 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 
 		// Before version 1.30, the sanitizer keeps links that run a script.
-		foreach ($this->getElements($xpath, '//a[starts-with(normalize-space(@href), "javascript:")]') as $link) {
+		foreach ($this->getElements($xpath, '//a[starts-with(translate(normalize-space(@href), "JAVSCRIPT", "javscript"),'
+			. ' "javascript:")]') as $link) {
 			$link->removeAttribute('href');
 		}
 	}

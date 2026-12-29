@@ -12,10 +12,11 @@ $page = static fn(string $content, string $head = '<meta charset="utf-8">', stri
 $pages = [
 	'links' => [
 		'body' => $page('<p><a href="other.html">1</a> <a href="/root.html">2</a> <a href="//example.com/3?a=1&amp;b=2">3</a>'
-			. ' <a href="#note">4</a> <a href="javascript:alert(5)">5</a> <img src="photo.jpg" alt="6"></p>'),
+			. ' <a href="#note">4</a> <a href="javascript:alert(5)">5</a> <a href=" JavaScript:alert(6)">6</a>'
+			. ' <img src="photo.jpg" alt="7"></p>'),
 		'expect' => ['href="http://{host}/news/other.html"', 'href="http://{host}/root.html"',
 			'href="http://example.com/3?a=1&amp;b=2"', '#note"', 'src="http://{host}/news/photo.jpg"'],
-		'reject' => ['javascript:', '"other.html', '"#note'],
+		'reject' => ['javascript:', 'JavaScript:', '"other.html', '"#note'],
 	],
 	'relative base URL' => [
 		'body' => $page('<p><a href="other.html">Link</a></p>', '<base href="/archive/2026/">'),
