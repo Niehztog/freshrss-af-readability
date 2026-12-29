@@ -140,6 +140,10 @@ putenv("TEST_DIRECTORY=$directory");
 $host = startServer(__DIR__, __DIR__ . '/server.php');
 $internalHost = startServer(__DIR__, __DIR__ . '/server.php');
 putenv("INTERNAL_HOST_ALLOWLIST=$host");
+// Graby has its own protection of internal addresses, which only allows common ports.
+$protection = "$installed/vendor/j0k3r/httplug-ssrf-plugin/src/Options.php";
+file_put_contents($protection, str_replace(["'127.0.0.0/8',", "'80', '443', '8080'"],
+	['', "'" . parse_url("http://$host", PHP_URL_PORT) . "'"], (string)file_get_contents($protection)));
 $web = startServer("$freshRss/p");
 
 preg_match("/FRESHRSS_VERSION = '([^']+)'/", (string)file_get_contents("$freshRss/constants.php"), $match);

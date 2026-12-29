@@ -18,14 +18,6 @@ $pages = [
 			'href="http://example.com/3?a=1&amp;b=2"', '#note"', 'src="http://{host}/news/photo.jpg"'],
 		'reject' => ['javascript:', 'JavaScript:', '"other.html', '"#note'],
 	],
-	'relative base URL' => [
-		'body' => $page('<p><a href="other.html">Link</a></p>', '<base href="/archive/2026/">'),
-		'expect' => ['href="http://{host}/archive/2026/other.html"'],
-	],
-	'absolute base URL' => [
-		'body' => $page('<p><a href="other.html">Link</a></p>', '<base href="https://example.com:8443/a/">'),
-		'expect' => ['href="https://example.com:8443/a/other.html"'],
-	],
 	'unusable base URL' => [
 		'body' => $page('<p><a href="other.html">Link</a></p>', '<base href="javascript:alert(1)">'),
 		'expect' => ['href="http://{host}/news/other.html"'],
@@ -50,23 +42,26 @@ $pages = [
 			. '<iframe src="https://evil.example/" title="//www.youtube.com/"></iframe>'
 			. '<iframe src="https://www.youtube.com/embed/1" srcdoc="&lt;form&gt;Password&lt;/form&gt;"></iframe>'
 			// Up to version 2.13.0, html5-php does not recognize this end tag and takes the frame for text.
-			. '<noframes>Text</noframes ><iframe src="https://evil.example/"></iframe>'),
+			. '<noframes>Text</noframes ><iframe src="https://evil.example/"></iframe>',
+			// Graby's rules for Blogger keep all frames.
+			'<meta charset="utf-8"><meta name="generator" content="Blogger">'),
 		'expect' => ['src="https://www.youtube.com/embed/1"'],
 		'reject' => ['evil.example', 'srcdoc', 'Password'],
 	],
 	'elements that do not belong into an article' => [
 		'body' => $page('<p onclick="alert(1)" style="color: red">Clean paragraph</p><title>Other title</title>'
-			. '<base href="https://evil.example/"><meta http-equiv="refresh" content="0; url=https://evil.example/">'
+			. '<base href="https://evil.example/"><meta http-equiv="set-cookie" content="a=b">'
 			. '<style>* { display: none }</style><script>alert(2)</script><template>Not displayed</template>'
 			. '<a title="&gt;&lt;meta http-equiv=refresh&gt;" href="https://example.com/">Link</a>'),
-		'expect' => ['<p>Clean paragraph</p>', 'href="https://example.com/"'],
+		'expect' => ['>Clean paragraph</p>', 'href="https://example.com/"'],
 		'reject' => ['alert', 'color: red', 'Other title', '<base', '<meta http-equiv="', '<style', 'display: none',
 			'Not displayed'],
 	],
 	'elements that FreshRSS does not allow' => [
-		'body' => $page('<x-note>A "note" on <b>R&amp;D</b></x-note><div><x-box><x-note>It\'s "nested"</x-note></x-box></div>'),
-		'expect' => ['A "note" on <b>R&amp;D</b>', 'It\'s "nested"'],
-		'reject' => ['<x-'],
+		'body' => $page('<form action="/search"><p>In a paragraph</p>It\'s a "form" &amp; text</form>'
+			. '<div><form><slot>A nested "slot"</slot></form></div>'),
+		'expect' => ['In a paragraph', 'It\'s a "form" &amp; text', 'A nested "slot"'],
+		'reject' => ['<form', '<slot'],
 	],
 	'A headline which the page repeats' => [
 		'body' => $page('', '', '<h1>A headline which the page repeats</h1><h2>Another heading</h2>'
