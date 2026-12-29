@@ -52,7 +52,7 @@ function runCommand(string $script, string ...$options): void
 	$command = array_map('escapeshellarg', [PHP_BINARY, "$freshRss/cli/$script", ...$options]);
 	exec(implode(' ', $command) . ' 2>&1', $output, $exitCode);
 	$output = implode("\n", $output);
-	check($script, 0 === $exitCode && !str_contains($output, 'Af_Readability'), "exit code $exitCode\n$output");
+	check($script, 0 === $exitCode && !preg_match('/Af_Readability|requires PHP/', $output), "exit code $exitCode\n$output");
 }
 
 /** Starts PHP's built-in web server and returns its host name and port. */
