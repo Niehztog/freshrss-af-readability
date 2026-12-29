@@ -95,7 +95,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 
             $enclosures = $article->attributeArray('enclosures');
             if(empty($enclosures) && !empty($image)) {
-                $ext = strtolower(pathinfo(parse_url($image, PHP_URL_PATH), PATHINFO_EXTENSION));
+                $ext = strtolower(pathinfo((string)parse_url($image, PHP_URL_PATH), PATHINFO_EXTENSION));
                 if(isset(\FreshRSS_extension_Controller::MIME_TYPES[$ext])) {
                     $article->_attribute('enclosures', [
                         [
