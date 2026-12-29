@@ -7,6 +7,7 @@
 		"ext-curl": "*",
 		"ext-tidy": "*",
 		"j0k3r/graby": "dev-master",
+		"masterminds/html5": "^2.15.1",
 		"php-http/guzzle7-adapter": "^1.1"
 	},
 	"config": {
