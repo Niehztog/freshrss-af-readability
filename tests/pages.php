@@ -48,7 +48,9 @@ $pages = [
 		'body' => $page('<iframe src="https://evil.example/?//www.youtube.com/"></iframe>'
 			. '<iframe src="https://www.youtube.com.evil.example/"></iframe>'
 			. '<iframe src="https://evil.example/" title="//www.youtube.com/"></iframe>'
-			. '<iframe src="https://www.youtube.com/embed/1" srcdoc="&lt;form&gt;Password&lt;/form&gt;"></iframe>'),
+			. '<iframe src="https://www.youtube.com/embed/1" srcdoc="&lt;form&gt;Password&lt;/form&gt;"></iframe>'
+			// Up to version 2.13.0, html5-php does not recognize this end tag and takes the frame for text.
+			. '<noframes>Text</noframes ><iframe src="https://evil.example/"></iframe>'),
 		'expect' => ['src="https://www.youtube.com/embed/1"'],
 		'reject' => ['evil.example', 'srcdoc', 'Password'],
 	],

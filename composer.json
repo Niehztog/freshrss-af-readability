@@ -24,7 +24,7 @@
 	},
 	"require": {
 		"fivefilters/readability.php": "^3.3.3",
-		"masterminds/html5": "^2.10",
+		"masterminds/html5": "^2.15.1",
 		"psr/http-factory": "^1.0.1"
 	}
 }
