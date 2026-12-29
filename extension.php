@@ -65,7 +65,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 
 		$unwantedElements = null === $feed ? '' : $this->getUnwantedElementsXPath($feed);
-		$extractedContent = $this->extractContent($article->link(), $article->title(), $unwantedElements);
+		// FreshRSS provides the link HTML-encoded, i.e. with "&amp;" between the parameters of the URL.
+		$url = htmlspecialchars_decode($article->link(), ENT_QUOTES);
+		$extractedContent = $this->extractContent($url, $article->title(), $unwantedElements);
 
 		$contentTest = is_string($extractedContent) ? trim(strip_tags($extractedContent)) : null;
 
