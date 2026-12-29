@@ -12,29 +12,12 @@ require_once __DIR__ . '/vendor/autoload.php';
 
 class Af_ReadabilityExtension extends Minz_Extension
 {
-	/**
-	 * Elements that must never survive into stored article content.
-	 *
-	 * Readability returns the article subtree as-is, and any document-level element that the
-	 * scraped page placed inside the body is kept. Because entry_before_insert replaces the
-	 * content after FreshRSS has already sanitized the feed, these tags reach the reading view
-	 * verbatim. A single <base href> is enough to re-root every relative URL in the FreshRSS UI.
-	 *
-	 * Embeds (iframe/object/embed) are deliberately absent: Readability already removes them
-	 * except for whitelisted video providers, which users expect to keep.
-	 */
-	private const DISALLOWED_ELEMENTS = [
-		// Document-level: hijack the host page's URL resolution, redirect it, restyle it or
-		// overwrite its title.
-		'base', 'meta', 'link', 'title', 'style',
-		// Active content. Readability strips these already; repeated here so the guarantee does
-		// not depend on its heuristics.
-		'script', 'noscript', 'applet',
-		// Framesets replace the document entirely.
-		'frame', 'frameset',
-		// Inert holders whose contents are never article text.
-		'template', 'basefont',
-	];
+	/** Elements to remove along with their content. FreshRSS would keep the text they contain. */
+	private const REMOVED_ELEMENTS = ['title', 'template', 'noscript', 'applet'];
+
+	/** Addresses of the video players for which Readability keeps embedded frames. */
+	private const VIDEO_URL = '~^(?:https?:)?//(?:www\.)?(?:dailymotion\.com|youtube\.com|youtube-nocookie\.com'
+		. '|player\.vimeo\.com|v\.qq\.com|archive\.org|upload\.wikimedia\.org|player\.twitch\.tv)/~i';
 
 	/** The first version whose httpGet() works without a cache file and returns the HTTP status. */
 	private const REQUIRED_FRESHRSS_VERSION = '1.29.0';
@@ -259,8 +242,8 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 		try {
 			$r = new Readability(new Configuration([
-				'FixRelativeURLs' => true,
-				'OriginalURL' => $url,
+				// Would lose the port of the web server. FreshRSS resolves the URLs, see sanitizeContent().
+				'FixRelativeURLs' => false,
 			]));
 
 			// Filter the page before Readability processes it: class names and most of the page
@@ -268,6 +251,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			$r->loadHTML($response);
 			$page = $r->getDOMDocument(false);
 			if (null !== $page) {
+				$url = $this->getBaseUrl($page, $url);
 				$this->removeElements($page, $unwantedElements);
 			}
 
@@ -277,10 +261,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 					return $content;
 				}
 
-				// Must run after parse(): Readability reads <base href> while loading the
-				// document and needs it to resolve relative URLs. Stripping it any earlier
-				// would silently break every relative link and image in the article.
-				$content = $this->sanitizeContent($content, $title, $unwantedElements);
+				$content = $this->sanitizeContent($content, $url, $title, $unwantedElements);
 				if (!is_string($content)) {
 					return false;
 				}
@@ -447,13 +428,17 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return;
 		}
 
-		/** @var DOMNodeList<DOMElement>|false $nodes */
-		$nodes = (new DOMXPath($document))->query($expression);
-		if (false !== $nodes) {
-			foreach (iterator_to_array($nodes) as $node) {
-				$node->parentNode?->removeChild($node);
-			}
+		foreach ($this->getElements(new DOMXPath($document), $expression) as $node) {
+			$node->parentNode?->removeChild($node);
 		}
+	}
+
+	/** @return array<DOMElement> */
+	private function getElements(DOMXPath $xpath, string $expression, ?DOMNode $context = null): array
+	{
+		/** @var DOMNodeList<DOMElement>|false $nodes */
+		$nodes = $xpath->query($expression, $context);
+		return false === $nodes ? [] : iterator_to_array($nodes);
 	}
 
 	/**
@@ -464,14 +449,10 @@ class Af_ReadabilityExtension extends Minz_Extension
 	 */
 	private function removeRepeatedTitle(DOMXPath $xpath, DOMNode $content, string $title): void
 	{
-		/** @var DOMNodeList<DOMElement>|false $nodes */
-		$nodes = $xpath->query('.//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6'
+		$nodes = $this->getElements($xpath, './/*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6'
 			. ' or self::p[string-length(normalize-space()) > 150]]', $content);
-		if (false === $nodes) {
-			return;
-		}
 
-		foreach (iterator_to_array($nodes) as $node) {
+		foreach ($nodes as $node) {
 			// The first longer paragraph marks the beginning of the text. From there on, a heading
 			// that resembles the title rather belongs to a section of the article.
 			if ('p' === $node->nodeName) {
@@ -510,22 +491,27 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
-	 * Removes document-level and active elements from extracted content, as well as the elements
-	 * the user does not want and the repeated title.
+	 * Returns the URL which the relative links of a page refer to. The page can set it with <base href>.
+	 */
+	private function getBaseUrl(DOMDocument $page, string $url): string
+	{
+		$href = (new DOMXPath($page))->evaluate('normalize-space(//base[@href]/@href)');
+		$base = is_string($href) && '' !== $href ? \SimplePie\Misc::absolutize_url($href, $url) : false;
+
+		return is_string($base) && preg_match('~^https?://~i', $base) ? $base : $url;
+	}
+
+	/**
+	 * Removes unwanted elements and the repeated title, and has FreshRSS sanitize the article.
 	 *
-	 * Operates on the parsed DOM rather than the serialized string: the HTML5 serializer does
-	 * not escape '>' inside attribute values, so a regex that chops at the first '>' can turn an
-	 * inert attribute value such as <base x="><meta http-equiv=refresh ...">  into a live
-	 * element. Parsing keeps attribute values as attribute values.
+	 * FreshRSS sanitizes the content of the feed before the entry_before_insert hook, which replaces it.
+	 * Without doing the same here, a web page could add its own markup to the reading view.
 	 *
-	 * FreshRSS sanitizes its own scraped content with FreshRSS_SimplePieCustom::sanitizeHTML(),
-	 * which was rejected here because SimplePie's default strip_htmltags list also removes
-	 * iframe/object/embed and would drop the video embeds Readability deliberately keeps.
-	 *
+	 * @param string $url URL which the relative links of the article refer to.
 	 * @return false|string false when the content cannot be sanitized, so that the caller keeps
 	 *                      the original feed content instead of storing unsanitized markup.
 	 */
-	private function sanitizeContent(string $html, string $title, string $unwantedElements): bool|string
+	private function sanitizeContent(string $html, string $url, string $title, string $unwantedElements): bool|string
 	{
 		if ('' === trim($html)) {
 			return false;
@@ -547,43 +533,61 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 			$xpath = new DOMXPath($document);
 
-			$selector = implode(' or ', array_map(
-				static fn(string $tag): string => 'self::' . $tag,
-				self::DISALLOWED_ELEMENTS
-			));
-			$nodes = $xpath->query('.//*[' . $selector . ']', $wrapper);
-			if (false !== $nodes) {
-				// Snapshot first: the node list is live and shrinks as nodes are removed.
-				foreach (iterator_to_array($nodes) as $node) {
-					$node->parentNode?->removeChild($node);
-				}
-			}
-
-			// Inline event handlers would execute in the reading view.
-			$attributes = $xpath->query('.//@*[starts-with(translate(name(), "ON", "on"), "on")]', $wrapper);
-			if (false !== $attributes) {
-				foreach (iterator_to_array($attributes) as $attribute) {
-					if ($attribute instanceof DOMAttr) {
-						$attribute->ownerElement?->removeAttributeNode($attribute);
-					}
-				}
-			}
-
+			$this->removeElements($document, '//' . implode('|//', self::REMOVED_ELEMENTS));
 			// Once more, for selectors that refer to the article as displayed in FreshRSS.
 			$this->removeElements($document, $unwantedElements);
 			$this->removeRepeatedTitle($xpath, $wrapper, $title);
+			$this->prepareMedia($xpath);
 
 			$sanitized = '';
 			foreach ($wrapper->childNodes as $child) {
 				$sanitized .= $html5->saveHTML($child);
 			}
+			$sanitized = FreshRSS_SimplePieCustom::sanitizeHTML($sanitized, $url);
 		}
 		catch(\Throwable $t) {
 			Minz_Log::warning('af-readability: unable to sanitize extracted content: ' . $t->getMessage());
 			return false;
 		}
 
+		// See prepareMedia()
+		$sanitized = preg_replace('/(<iframe (?:[^">]|"[^"]*")*)data-size="(\d+%?)x(\d+)"/', '$1width="$2" height="$3"',
+			$sanitized) ?? $sanitized;
+
 		return '' === trim($sanitized) ? false : $sanitized;
+	}
+
+	/**
+	 * Prepares embedded videos, images and links for FreshRSS's sanitizer.
+	 */
+	private function prepareMedia(DOMXPath $xpath): void
+	{
+		foreach ($this->getElements($xpath, '//iframe') as $frame) {
+			// Readability also accepts frames which merely mention a video provider, for instance in a
+			// parameter of the URL. Their page could imitate the login form of FreshRSS.
+			if (!preg_match(self::VIDEO_URL, trim($frame->getAttribute('src')))) {
+				$frame->parentNode?->removeChild($frame);
+				continue;
+			}
+
+			// The sanitizer removes the size, without which videos are tiny, but not data attributes.
+			$size = $frame->getAttribute('width') . 'x' . $frame->getAttribute('height');
+			if (preg_match('/^\d+%?x\d+$/', $size)) {
+				$frame->setAttribute('data-size', $size);
+			}
+		}
+
+		// Before version 1.31.1, the sanitizer removes "srcset".
+		foreach ($this->getElements($xpath, '//img[@srcset and not(string(@src))]') as $image) {
+			if (preg_match('/[^\s,]\S*/', $image->getAttribute('srcset'), $m)) {
+				$image->setAttribute('src', rtrim($m[0], ','));
+			}
+		}
+
+		// Before version 1.30, the sanitizer keeps links that run a script.
+		foreach ($this->getElements($xpath, '//a[starts-with(normalize-space(@href), "javascript:")]') as $link) {
+			$link->removeAttribute('href');
+		}
 	}
 }
 
