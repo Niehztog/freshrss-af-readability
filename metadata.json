@@ -4,5 +4,6 @@
 	"description": "Try to inline article content using Readability",
 	"version": "0.7",
 	"entrypoint": "Af_Readability",
-	"type": "user"
+	"type": "user",
+	"compatibility": "1.29.0"
 }
