@@ -14,7 +14,7 @@ Graby uses [full-text-rss site patterns](https://help.fivefilters.org/full-text-
 - Leaves out the headline of the web page if it repeats the article title, which FreshRSS already displays
 
 ## Requirements
-- PHP 8.1+
+- PHP 8.2+
 - ext-tidy
 - ext-dom
 - ext-xml
