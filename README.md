@@ -9,6 +9,7 @@ This FreshRSS extension uses the [Fivefilters Readability.php library](https://g
 - Leaves out the headline of the web page if it repeats the article title, which FreshRSS already displays
 
 ## Requirements
+- FreshRSS 1.29+ (for older versions, use [version 0.7](https://github.com/Niehztog/freshrss-af-readability/tree/246e652) of this extension)
 - PHP 8.1+
 - ext-dom
 - ext-xml
@@ -64,6 +65,12 @@ If the extracted articles of a feed contain elements you do not want, such as ic
 
 The selector is applied to the original web page as well as to the extracted article, so you can use the class names shown by the developer tools of your browser. Like the plugin itself, it only affects articles fetched from then on.
 
+### Articles on your local network
+
+From version 1.30, FreshRSS refuses to contact internal addresses such as `127.0.0.1` or `192.168.1.10`. This also applies to the articles fetched by this extension, so that a feed cannot use it to read pages from your network.
+
+If you follow a feed whose articles are on your own network, add their host and port (e.g. `192.168.1.10:8080`) to the internal host allowlist in FreshRSS under "Settings" → "System configuration", see the [FreshRSS documentation](https://freshrss.github.io/FreshRSS/en/admins/09_AccessControl.html). Older versions of FreshRSS do not have this protection.
+
 ## Usage Notes
 
 - The extension processes **NEW** articles when they are first fetched
@@ -76,6 +83,10 @@ To reprocess existing articles:
 
 ## Limitations
 Some web servers temporarily block too many subsequent HTTP requests from the same IP address. In the case of af_readability, the plugin tries to fetch multiple URLs from all new feed items one after the other without delay. This is often the reason why some article contents are not displayed properly.
+
+An article whose web page cannot be fetched keeps the content provided by the feed. The extension does not try again later.
+
+If a web server answers one of your feeds with HTTP 429 (Too Many Requests) or 503, FreshRSS does not contact it again for a while. The extension cannot fetch articles from this server either during that time. The other way round, FreshRSS continues to refresh your feeds if only an article is answered this way.
 
 ## Troubleshooting
 

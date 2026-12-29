@@ -31,6 +31,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 		'template', 'basefont',
 	];
 
+	/** The first version whose httpGet() works without a cache file and returns the HTTP status. */
+	private const REQUIRED_FRESHRSS_VERSION = '1.29.0';
+
 	/** @var array<int,FreshRSS_Feed> */
 	private array $feeds;
 	/** @var array<int,FreshRSS_Category> */
@@ -65,7 +68,9 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 
 		$unwantedElements = null === $feed ? '' : $this->getUnwantedElementsXPath($feed);
-		$extractedContent = $this->extractContent($article->link(), $article->title(), $unwantedElements);
+		// FreshRSS provides the link HTML-encoded, i.e. with "&amp;" between the parameters of the URL.
+		$url = htmlspecialchars_decode($article->link(), ENT_QUOTES);
+		$extractedContent = $this->extractContent($url, $article->title(), $unwantedElements);
 
 		$contentTest = is_string($extractedContent) ? trim(strip_tags($extractedContent)) : null;
 
@@ -241,55 +246,11 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return false;
 		}
 
-		$ch = curl_init();
-		if(false === $ch) {
+		$download = $this->fetchPage($url);
+		if (null === $download) {
 			return false;
 		}
-		curl_setopt($ch, CURLOPT_URL, $url);
-		// The article link comes from the feed. By default cURL accepts every scheme it was
-		// built with, so a feed could point the extension at local files (file://) or at
-		// non-HTTP services (gopher://, dict://, ...). This also applies to redirects.
-		// The bitmask form is used because CURLOPT_PROTOCOLS_STR does not exist in PHP 8.1.
-		curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-		curl_setopt($ch, CURLOPT_USERAGENT, FRESHRSS_USERAGENT);
-		curl_setopt($ch, CURLOPT_HTTPHEADER, [
-			'Accept: text/*',
-			'Content-Type: text/html'
-		]);
-		curl_setopt($ch, CURLOPT_ACCEPT_ENCODING, '');
-		curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-		curl_setopt($ch, CURLOPT_MAXFILESIZE, 1024 * 1024 * 2);
-		$response = curl_exec($ch);
-		if (curl_errno($ch)) {
-			// Timeouts, the size limit and DNS/TLS errors would otherwise fail silently.
-			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . curl_error($ch));
-			return false;
-		}
-		$url = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL) ?: $url;
-		$contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-		$contentType = is_string($contentType) ? $contentType : '';
-		$httpCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-
-		if (!is_string($response)) {
-			return false;
-		}
-
-		// Summarises the response for the log, so that a page Readability cannot parse can be
-		// told apart from a request the site blocked (e.g. "HTTP 403, 5120 bytes, text/html").
-		$fetchDiagnostics = 'HTTP ' . $httpCode . ', ' . strlen($response) . ' bytes'
-			. ('' !== $contentType ? ', ' . $contentType : '');
-
-		// Error and bot-challenge pages (403, 404, 429, 503, ...) often carry enough text for
-		// Readability's fallback to return them as the article, replacing the feed's content
-		// with "Checking your browser..." and the like. Keep the feed's content instead.
-		if ($httpCode < 200 || $httpCode >= 300) {
-			Minz_Log::warning('af-readability: unable to fetch ' . $url . ' (' . $fetchDiagnostics . ')');
-			return false;
-		}
-
-		$response = $this->ensureUtf8($response, $contentType);
+		[$response, $url, $fetchDiagnostics] = $download;
 
 		try {
 			$r = new Readability(new Configuration([
@@ -341,21 +302,109 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
+	 * Downloads the web page of an article.
+	 *
+	 * The article link comes from the feed. A feed could therefore point the extension at services which
+	 * only the server can reach, such as 127.0.0.1 or the metadata service of a cloud provider (SSRF).
+	 * FreshRSS's httpGet() prevents this: from version 1.30, it refuses internal addresses that are not in
+	 * the internal host allowlist, including those a public website redirects to.
+	 *
+	 * @param non-empty-string $url
+	 * @return array{string,string,string}|null the page in UTF-8, its final URL and a summary of the
+	 *                                          response for the log. Null if there is no page.
+	 * @throws Minz_PermissionDeniedException
+	 */
+	private function fetchPage(string $url): ?array
+	{
+		// Calling httpGet() of an older version fails with an error that aborts the refresh of all feeds.
+		if (version_compare(FRESHRSS_VERSION, self::REQUIRED_FRESHRSS_VERSION, '<')) {
+			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': FreshRSS '
+				. self::REQUIRED_FRESHRSS_VERSION . ' or later is required');
+			return null;
+		}
+
+		$curlOptions = [
+			CURLOPT_HTTPHEADER => [
+				'Accept: text/*',
+				'Content-Type: text/html'
+			],
+			CURLOPT_MAXFILESIZE => 1024 * 1024 * 2,
+			// From version 1.30, FreshRSS applies the timeout to each redirect separately. Their number
+			// therefore also limits how long a slow server can hold up the refresh.
+			CURLOPT_TIMEOUT => 15,
+			CURLOPT_MAXREDIRS => 4,
+		];
+
+		// The type only affects how FreshRSS processes the page. For "html", it adds a <base> element with the
+		// absolute URL of the page, which Readability cannot handle: every relative link and image would
+		// break. For "xml", it merely converts the page to UTF-8.
+		$response = FreshRSS_http_Util::httpGet($url, null, 'xml', [], $curlOptions);
+		$status = $response['status'];
+
+		// Before version 1.31.1, FreshRSS does not report too many redirects as a failure.
+		if ($response['fail'] || $status < 200 || $status >= 300) {
+			// FreshRSS logs why it refuses a request, but not that this extension has made it.
+			$reason = $response['error'] ?: ($status > 0 ? 'HTTP ' . $status : 'unknown host or refused by FreshRSS');
+			Minz_Log::warning('af-readability: unable to fetch ' . $url . ': ' . $reason);
+			if (429 === $status || 503 === $status) {
+				$this->endRetryAfter($response['effective_url'] ?: $url);
+			}
+			return null;
+		}
+
+		return [
+			$this->ensureUtf8($response['body']),
+			$response['effective_url'] ?: $url,
+			'HTTP ' . $status . ', ' . strlen($response['body']) . ' bytes',
+		];
+	}
+
+	/**
+	 * Allows FreshRSS to contact a server again right away.
+	 *
+	 * After HTTP 429 or 503, httpGet() makes FreshRSS wait for 25 minutes, or for as long as the server
+	 * asks for. From version 1.30.1, this applies to the whole domain: the failure of a single article
+	 * would keep all feeds of that server from being refreshed.
+	 *
+	 * @throws Minz_PermissionDeniedException
+	 */
+	private function endRetryAfter(string $url): void
+	{
+		// FreshRSS stores the waiting period per proxy, whose address it normalises from version 1.31.1.
+		$curlOptions = FreshRSS_Context::systemConf()->curl_options;
+		if (method_exists('FreshRSS_http_Util', 'normalizeProxyOptions')) {
+			$curlOptions = FreshRSS_http_Util::normalizeProxyOptions($curlOptions);
+		}
+		$proxy = $curlOptions[CURLOPT_PROXY] ?? '';
+
+		// There is no method for ending the waiting period, but a date in the past has the same effect.
+		FreshRSS_http_Util::setRetryAfter($url, is_string($proxy) ? $proxy : '', 'Thu, 01 Jan 1970 00:00:01 GMT');
+	}
+
+	/**
 	 * Normalise fetched markup to UTF-8. Readability's HTML5 parser handles UTF-8
 	 * itself (with or without a meta charset) but drops bytes from legacy encodings,
-	 * so we only convert when the page explicitly declares a non-UTF-8 charset.
+	 * so we only convert when the page declares a non-UTF-8 charset or is not UTF-8.
 	 * UTF-8/ASCII is passed through untouched to avoid the UTF-8 -> Latin-1 -> UTF-8
 	 * double-encoding that corrupted punctuation (issue #11).
 	 */
-	private function ensureUtf8(string $response, string $contentType): string
+	private function ensureUtf8(string $response): string
 	{
-		$charset = null;
-		if (preg_match('/charset\s*=\s*["\']?([\w\-]+)/i', $contentType, $m)) {
-			$charset = strtolower($m[1]);
+		// httpGet() marks pages it has converted to UTF-8 with a BOM. A meta charset in there may still
+		// name the original encoding and must not lead to a second conversion.
+		if (str_starts_with($response, "\xEF\xBB\xBF")) {
+			return $response;
 		}
-		if ($charset === null
-			&& preg_match('/<meta[^>]+charset\s*=\s*["\']?([\w\-]+)/i', $response, $m)) {
+
+		$charset = null;
+		if (preg_match('/<meta[^>]+charset\s*=\s*["\']?([\w\-]+)/i', $response, $m)
+			// httpGet() does not convert pages with an XML declaration.
+			|| preg_match('/^\s*<\?xml[^>]+encoding\s*=\s*["\']([\w\-]+)/i', $response, $m)) {
 			$charset = strtolower($m[1]);
+		} elseif (!$this->isMostlyUtf8($response)) {
+			// Before FreshRSS 1.31.1, httpGet() does not convert windows-1252 and iso-8859-1 pages whose
+			// charset is only declared in the HTTP header. Browsers assume windows-1252 here, too.
+			$charset = 'windows-1252';
 		}
 		if ($charset === null
 			|| in_array($charset, ['utf-8', 'utf8', 'us-ascii', 'ascii'], true)) {
@@ -372,6 +421,19 @@ class Af_ReadabilityExtension extends Minz_Extension
 		// the already-converted UTF-8 bytes with the old encoding.
 		$stripped = preg_replace('/<meta[^>]*charset[^>]*>/i', '', $converted);
 		return is_string($stripped) ? $stripped : $converted;
+	}
+
+	/**
+	 * Tells whether a page is UTF-8, even if some of its characters are broken.
+	 *
+	 * A single invalid byte does not make it a page in a legacy encoding: those contain hardly any
+	 * sequences of bytes that are valid UTF-8, whereas a UTF-8 page consists of them for the most part.
+	 */
+	private function isMostlyUtf8(string $response): bool
+	{
+		$rest = preg_replace('/[\xC2-\xDF][\x80-\xBF]|[\xE0-\xEF][\x80-\xBF]{2}|[\xF0-\xF4][\x80-\xBF]{3}/',
+			'', $response, -1, $valid);
+		return preg_match_all('/[\x80-\xFF]/', $rest ?? '') <= $valid;
 	}
 
 	private function removeElements(DOMDocument $document, string $expression): void
