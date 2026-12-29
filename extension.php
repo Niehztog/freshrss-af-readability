@@ -309,6 +309,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return null;
 		}
 
+		$contentType = '';
 		$curlOptions = [
 			CURLOPT_HTTPHEADER => [
 				'Accept: text/*',
@@ -319,12 +320,17 @@ class Af_ReadabilityExtension extends Minz_Extension
 			// therefore also limits how long a slow server can hold up the refresh.
 			CURLOPT_TIMEOUT => 15,
 			CURLOPT_MAXREDIRS => 4,
+			// httpGet() does not return the headers. This is called at the latest when the download is complete.
+			CURLOPT_NOPROGRESS => false,
+			CURLOPT_PROGRESSFUNCTION => static function (\CurlHandle $ch) use (&$contentType): int {
+				$contentType = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+				return 0;
+			},
 		];
 
-		// The type only affects how FreshRSS processes the page. For "html", it adds a <base> element with the
-		// absolute URL of the page, which Readability cannot handle: every relative link and image would
-		// break. For "xml", it merely converts the page to UTF-8.
-		$response = FreshRSS_http_Util::httpGet($url, null, 'xml', [], $curlOptions);
+		// FreshRSS converts "html" and "xml" to UTF-8, but not in all cases and without telling whether it did.
+		// It returns any type it does not know, such as "page", as sent by the server.
+		$response = FreshRSS_http_Util::httpGet($url, null, 'page', [], $curlOptions);
 		$status = $response['status'];
 
 		// Before version 1.31.1, FreshRSS does not report too many redirects as a failure.
@@ -339,7 +345,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 		}
 
 		return [
-			$this->ensureUtf8($response['body']),
+			$this->ensureUtf8($response['body'], $contentType),
 			$response['effective_url'] ?: $url,
 			'HTTP ' . $status . ', ' . strlen($response['body']) . ' bytes',
 		];
@@ -368,45 +374,37 @@ class Af_ReadabilityExtension extends Minz_Extension
 	}
 
 	/**
-	 * Normalise fetched markup to UTF-8. Readability's HTML5 parser handles UTF-8
-	 * itself (with or without a meta charset) but drops bytes from legacy encodings,
-	 * so we only convert when the page declares a non-UTF-8 charset or is not UTF-8.
-	 * UTF-8/ASCII is passed through untouched to avoid the UTF-8 -> Latin-1 -> UTF-8
-	 * double-encoding that corrupted punctuation (issue #11).
+	 * Converts a page to UTF-8, the only encoding which Readability's HTML5 parser can handle.
+	 *
+	 * Like browsers, this looks for the encoding in the byte order mark, the HTTP header and the page itself,
+	 * in this order. UTF-8 is passed through untouched to avoid double-encoding (issue #11).
 	 */
-	private function ensureUtf8(string $response): string
+	private function ensureUtf8(string $response, string $contentType): string
 	{
-		// httpGet() marks pages it has converted to UTF-8 with a BOM. A meta charset in there may still
-		// name the original encoding and must not lead to a second conversion.
 		if (str_starts_with($response, "\xEF\xBB\xBF")) {
 			return $response;
 		}
 
-		$charset = null;
-		if (preg_match('/<meta[^>]+charset\s*=\s*["\']?([\w\-]+)/i', $response, $m)
-			// httpGet() does not convert pages with an XML declaration.
-			|| preg_match('/^\s*<\?xml[^>]+encoding\s*=\s*["\']([\w\-]+)/i', $response, $m)) {
-			$charset = strtolower($m[1]);
-		} elseif (!$this->isMostlyUtf8($response)) {
-			// Before FreshRSS 1.31.1, httpGet() does not convert windows-1252 and iso-8859-1 pages whose
-			// charset is only declared in the HTTP header. Browsers assume windows-1252 here, too.
-			$charset = 'windows-1252';
+		$charset = '';
+		if (str_starts_with($response, "\xFF\xFE") || str_starts_with($response, "\xFE\xFF")) {
+			$charset = 'UTF-16';
+		} elseif (preg_match('/charset\s*=\s*["\']?([\w\-]+)/i', $contentType, $m)
+			// A page is not UTF-16 if its declaration can be read like this.
+			|| preg_match('/<meta[^>]+charset\s*=\s*["\']?(?!utf-16)([\w\-]+)/i', $response, $m)
+			|| preg_match('/^\s*<\?xml[^>]+encoding\s*=\s*["\'](?!utf-16)([\w\-]+)/i', $response, $m)) {
+			// Resolves aliases as browsers do: "iso-8859-1" is windows-1252, for instance.
+			$charset = \SimplePie\Misc::encoding($m[1]);
 		}
-		if ($charset === null
-			|| in_array($charset, ['utf-8', 'utf8', 'us-ascii', 'ascii'], true)) {
+		if ('' === $charset || 'US-ASCII' === $charset) {
+			$charset = $this->isMostlyUtf8($response) ? 'UTF-8' : 'windows-1252';
+		}
+		if ('UTF-8' === $charset) {
 			return $response;
 		}
-		if (!in_array($charset, array_map('strtolower', mb_list_encodings()), true)) {
-			return $response; // unknown charset: leave to Readability rather than risk corruption
-		}
-		$converted = mb_convert_encoding($response, 'UTF-8', $charset);
-		if (!is_string($converted) || $converted === '') {
-			return $response;
-		}
-		// Strip the now-stale meta charset so the HTML5 parser doesn't re-interpret
-		// the already-converted UTF-8 bytes with the old encoding.
-		$stripped = preg_replace('/<meta[^>]*charset[^>]*>/i', '', $converted);
-		return is_string($stripped) ? $stripped : $converted;
+
+		// Returns false for an unknown encoding.
+		$converted = \SimplePie\Misc::change_encoding($response, $charset, 'UTF-8');
+		return is_string($converted) && '' !== $converted ? $converted : $response;
 	}
 
 	/**
