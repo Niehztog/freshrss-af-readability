@@ -80,7 +80,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 			// ASCII and survives charset handling further down the FreshRSS pipeline,
 			// where raw UTF-8 bytes were being re-interpreted as Latin-1 and re-encoded,
 			// turning punctuation like ’ and … into "â" + invisible chars (issue #11).
-			$article->_content(mb_encode_numericentity($extractedContent->getHtml(), [0x80, 0x10FFFF, 0, 0x10FFFF], 'UTF-8'));
+			$article->_content(mb_encode_numericentity($extractedContent->getHtml(), [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8'));
 			$article->_hash($hash);
 
 			// With "CSS selector of the elements to remove" set, FreshRSS keeps the feed's content in

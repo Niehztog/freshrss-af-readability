@@ -1468,7 +1468,7 @@ class Readability implements LoggerAwareInterface
     private static function entitizeNonAscii($html)
     {
         $convmap = [
-            0x80, 0x1FFFFF, 0, 0x10FFFF,
+            0x80, 0x1FFFFF, 0, 0x1FFFFF,
         ];
 
         return mb_encode_numericentity($html, $convmap, 'utf8', true);

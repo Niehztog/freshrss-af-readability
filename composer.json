@@ -17,6 +17,7 @@
 	"scripts": {
 		"post-update-cmd": [
 			"rm -rf vendor/simplepie",
+			"sed -i 's/0x1FFFFF, 0, 0x10FFFF/0x1FFFFF, 0, 0x1FFFFF/' vendor/j0k3r/php-readability/src/Readability.php",
 			"composer dump-autoload"
 		]
 	}
