@@ -1,9 +1,14 @@
 <?php
-require_once __DIR__ . "/vendor/autoload.php";
 
 use \fivefilters\Readability\Readability;
 use \fivefilters\Readability\Configuration;
 use \Masterminds\HTML5;
+
+// FreshRSS loads all extension folders, even those of disabled extensions. If there are two copies of this
+// one, for example after renaming the folder, declaring the class again would make FreshRSS unusable.
+if (!class_exists('Af_ReadabilityExtension', false)) {
+
+require_once __DIR__ . '/vendor/autoload.php';
 
 class Af_ReadabilityExtension extends Minz_Extension
 {
@@ -581,3 +586,5 @@ class Af_ReadabilityExtension extends Minz_Extension
 		return '' === trim($sanitized) ? false : $sanitized;
 	}
 }
+
+} // !class_exists
