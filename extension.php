@@ -275,7 +275,7 @@ class Af_ReadabilityExtension extends Minz_Extension
 				//
 				// Must stay after sanitizeContent(): that re-parses the markup, which
 				// would decode these entities straight back into raw UTF-8.
-				return mb_encode_numericentity($content, [0x80, 0x10FFFF, 0, 0x10FFFF], 'UTF-8');
+				return mb_encode_numericentity($content, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8');
 			}
 		}
 		catch(\Throwable $t) {
