@@ -25,22 +25,27 @@ Graby uses [full-text-rss site patterns](https://help.fivefilters.org/full-text-
 
 ## Installation
 
-1. Download [xExtension-Af_Readability.zip](https://github.com/Niehztog/freshrss-af-readability/releases/latest/download/xExtension-Af_Readability.zip) and extract it.
-2. Place the folder `xExtension-Af_Readability` in the `extensions` directory of your FreshRSS:
+The [releases](https://github.com/Niehztog/freshrss-af-readability/releases) contain the version that uses Readability.php. To install the one that uses Graby, clone this branch:
+
+1. Go to the `extensions` directory of your FreshRSS:
    - Docker: `/var/www/FreshRSS/extensions/`
    - Manual install: `/path/to/FreshRSS/extensions/`
+2. Run `git clone --single-branch --branch full-text-rss https://github.com/Niehztog/freshrss-af-readability.git xExtension-Af_Readability`
 3. Make sure that the web server can read the files, e.g. with `chown -R www-data:www-data /path/to/FreshRSS/extensions/xExtension-Af_Readability`
 
-Alternatively, clone this repository, so that you can update the extension with `git pull`:
-
-```sh
-cd /path/to/FreshRSS/extensions
-git clone https://github.com/Niehztog/freshrss-af-readability.git xExtension-Af_Readability
-```
+Alternatively, download the [zip file of this branch](https://github.com/Niehztog/freshrss-af-readability/archive/refs/heads/full-text-rss.zip), extract it and rename the folder to `xExtension-Af_Readability`.
 
 ### Updating
 
-Replace the folder with the one of the new version. FreshRSS keeps your settings.
+The history of this branch changes whenever it is moved to a new version of the extension. Therefore, `git pull` does not work. Use these commands instead, which discard your changes to existing files, but keep the site configs you have added:
+
+```sh
+cd /path/to/FreshRSS/extensions/xExtension-Af_Readability
+git fetch
+git reset --hard origin/full-text-rss
+```
+
+FreshRSS keeps your settings.
 
 This guide used to recommend the folder name `af_readability`. If you switch to `xExtension-Af_Readability`, **delete the old folder**. Otherwise, FreshRSS continues to use the version in there.
 
@@ -68,7 +73,7 @@ If the extracted articles of a feed contain elements you do not want, such as ic
 2. In the "Advanced" section, fill in "CSS selector of the elements to remove", e.g. `aside, .share-bar, img[src$=".svg"]`
 3. Click "Submit" to apply your settings
 
-The selector is applied to the original web page, so you can use the class names shown by the developer tools of your browser. Like the plugin itself, it only affects articles fetched from then on.
+The selector is applied to the original web page as well as to the extracted article, so you can use the class names shown by the developer tools of your browser. Like the plugin itself, it only affects articles fetched from then on.
 
 ### Articles on your local network
 
@@ -100,7 +105,7 @@ An article whose web page cannot be fetched keeps the content provided by the fe
 
 ## Development
 
-The automated tests install the extension in an unused copy of FreshRSS and check the articles it stores. They need PHP with the extensions `curl`, `iconv` and `pdo_sqlite`:
+The automated tests install the extension in an unused copy of FreshRSS and check the articles it stores. They need PHP with the extensions `curl`, `iconv`, `pdo_sqlite` and `tidy`:
 
 ```sh
 git clone --depth 1 --branch latest https://github.com/FreshRSS/FreshRSS.git /tmp/freshrss
@@ -109,7 +114,7 @@ php tests/run.php /tmp/freshrss
 
 Translations are in the folder `i18n`. To add a language, copy `i18n/en/ext.php` to a folder with the [language code of FreshRSS](https://github.com/FreshRSS/FreshRSS/tree/edge/app/i18n).
 
-To release a version, describe it in `CHANGELOG.md`, change the number in `metadata.json` and push a tag with this number. GitHub then tests the zip file and publishes it.
+Versions are only released from the branch `master`, onto which this branch is rebased.
 
 ## Based on:
 - [ttrss-af_readability](https://github.com/tt-rss/tt-rss-plugin-af-readability) for Tiny Tiny RSS by Andrew Dolgov
@@ -119,4 +124,4 @@ To release a version, describe it in `CHANGELOG.md`, change the number in `metad
 
 ## License
 
-This extension is licensed under the [GNU AGPL 3.0](LICENSE), like FreshRSS and xExtension-Readable. The libraries in `vendor` have their own licenses (Apache License 2.0 and MIT License).
+This extension is licensed under the [GNU AGPL 3.0](LICENSE), like FreshRSS and xExtension-Readable. The libraries in `vendor` have their own licenses (MIT License, Apache License 2.0, GNU LGPL 3.0 and CC0 1.0).

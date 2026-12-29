@@ -1,4 +1,4 @@
-# Changelog
+# Changelog of the version that uses Readability.php
 
 ## 0.9.1 (2026-12-29)
 
