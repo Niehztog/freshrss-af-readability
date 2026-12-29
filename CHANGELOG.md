@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 (2026-12-29)
+
+- Articles of websites which use their own HTML elements are displayed correctly. Since version 0.9, quotation marks in them became `&quot;`, and with FreshRSS 1.29, their paragraphs were in reverse order.
+- Links that run a script are removed regardless of their capitalisation. FreshRSS 1.29 kept links such as `JavaScript:`.
+
 ## 0.9 (2026-12-29)
 
 - Emojis are no longer replaced by other characters.
