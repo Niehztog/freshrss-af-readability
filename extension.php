@@ -17,9 +17,10 @@ class Af_ReadabilityExtension extends Minz_Extension
 	/** Elements to remove along with their content. FreshRSS would keep the text they contain. */
 	private const REMOVED_ELEMENTS = ['title', 'template', 'noscript', 'applet'];
 
-	/** Addresses of the video players for which Readability keeps embedded frames. */
-	private const VIDEO_URL = '~^(?:https?:)?//(?:www\.)?(?:dailymotion\.com|youtube\.com|youtube-nocookie\.com'
-		. '|player\.vimeo\.com|v\.qq\.com|archive\.org|upload\.wikimedia\.org|player\.twitch\.tv)/~i';
+	/** Addresses of the media players for which Graby or Readability keep embedded frames. */
+	private const VIDEO_URL = '~^(?:https?:)?//(?:(?:[\w\-]+\.)?(?:dailymotion\.com|youtube\.com|youtu\.be|vimeo\.com'
+		. '|soundcloud\.com|giphy\.com|viddler\.com|pornhub\.com|xvideos\.com)|(?:www\.)?(?:youtube-nocookie\.com'
+		. '|v\.qq\.com|archive\.org|upload\.wikimedia\.org|player\.twitch\.tv))/~i';
 
 	/** @var array<int,FreshRSS_Feed> */
 	private array $feeds;
@@ -256,11 +257,16 @@ class Af_ReadabilityExtension extends Minz_Extension
 			return false;
 		}
 
-        try {
-            // By default, Graby returns a message instead of the article if it cannot extract any content.
-            $graby = new Graby(['error_message' => ''], null, $this->createConfigBuilder($unwantedElements));
-            $result = $graby->fetchContent($url);
-        }
+		try {
+			$graby = new Graby([
+				// By default, Graby returns a message instead of the article if it cannot extract any content.
+				'error_message' => '',
+				// FreshRSS filters the article, see sanitizeContent(). Before version 1.28, its filter is a function
+				// and less strict. Otherwise, do without the one of Graby, because it loses tables, for example.
+				'xss_filter' => function_exists('sanitizeHTML'),
+			], null, $this->createConfigBuilder($unwantedElements));
+			$result = $graby->fetchContent($url);
+		}
 		catch(\Throwable $t) {
 			Minz_Log::warning('af-readability: unable to extract content from ' . $url . ': ' . $t->getMessage());
 			return false;
@@ -268,19 +274,22 @@ class Af_ReadabilityExtension extends Minz_Extension
 
 		// Graby extracts error and bot-challenge pages (403, 404, 429, 503, ...) like any other page.
 		// Keep the feed's content instead of replacing it with "Checking your browser..." and the like.
-		$status = $result->getEffectiveResponse()->getResponse()->getStatusCode();
+		$response = $result->getEffectiveResponse();
+		$status = $response->getResponse()->getStatusCode();
 		if ($status < 200 || $status >= 300) {
 			// Graby also uses status 500 if there was no response at all, e.g. because of a timeout.
 			Minz_Log::warning('af-readability: unable to fetch ' . $url
 				. ' (HTTP ' . $status . (500 === $status ? ' or no response' : '') . ')');
 			return false;
 		}
-		if ('' === trim($result->getHtml())) {
+
+		$content = $this->sanitizeContent($result->getHtml(), (string)$response->getEffectiveUri(), $title, $unwantedElements);
+		if (!is_string($content)) {
 			Minz_Log::warning('af-readability: unable to extract content from ' . $url);
 			return false;
 		}
 
-        return $result;
+		return $result->withHtml($content);
 	}
 
 	/**
@@ -465,13 +474,14 @@ class Af_ReadabilityExtension extends Minz_Extension
 			$this->removeElements($document, $unwantedElements);
 			$this->removeRepeatedTitle($xpath, $wrapper, $title);
 			$this->unwrapElements($xpath);
-			$this->prepareMedia($xpath);
+			$this->prepareMedia($xpath, $url);
 
 			$sanitized = '';
 			foreach ($wrapper->childNodes as $child) {
 				$sanitized .= $html5->saveHTML($child);
 			}
-			$sanitized = FreshRSS_SimplePieCustom::sanitizeHTML($sanitized, $url);
+			$sanitized = function_exists('sanitizeHTML') ? sanitizeHTML($sanitized, $url)
+				: FreshRSS_SimplePieCustom::sanitizeHTML($sanitized, $url);
 		}
 		catch(\Throwable $t) {
 			Minz_Log::warning('af-readability: unable to sanitize extracted content: ' . $t->getMessage());
@@ -516,12 +526,20 @@ class Af_ReadabilityExtension extends Minz_Extension
 	/**
 	 * Prepares embedded videos, images and links for FreshRSS's sanitizer.
 	 */
-	private function prepareMedia(DOMXPath $xpath): void
+	private function prepareMedia(DOMXPath $xpath, string $url): void
 	{
-		foreach ($this->getElements($xpath, '//iframe') as $frame) {
-			// Readability also accepts frames which merely mention a video provider, for instance in a
+		$frames = $this->getElements($xpath, '//iframe');
+		$allowedFrames = self::VIDEO_URL;
+		// For some sites, Graby has rules to keep all frames. Only consider those for the address of the page:
+		// Graby also applies the ones of Blogger, for instance, if a page merely claims to be made with it.
+		if ([] !== $frames && !(new ConfigBuilder())->buildForHost((string)parse_url($url, PHP_URL_HOST))->prune()) {
+			$allowedFrames = '~^(?:https?:)?//~i';
+		}
+
+		foreach ($frames as $frame) {
+			// Graby also accepts frames which merely mention a video provider, for instance in a
 			// parameter of the URL. Their page could imitate the login form of FreshRSS.
-			if (!preg_match(self::VIDEO_URL, trim($frame->getAttribute('src')))) {
+			if (!preg_match($allowedFrames, trim($frame->getAttribute('src')))) {
 				$frame->parentNode?->removeChild($frame);
 				continue;
 			}
