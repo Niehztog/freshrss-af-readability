@@ -95,6 +95,19 @@ If a web server answers one of your feeds with HTTP 429 (Too Many Requests) or 5
   - Try deleting and refetching articles as described above
   - Check FreshRSS protocol for error messages related to the plugin
 
+## Development
+
+The automated tests install the extension in an unused copy of FreshRSS and check the articles it stores. They need PHP with the extensions `curl`, `iconv` and `pdo_sqlite`:
+
+```sh
+git clone --depth 1 --branch latest https://github.com/FreshRSS/FreshRSS.git /tmp/freshrss
+php tests/run.php /tmp/freshrss
+```
+
+Translations are in the folder `i18n`. To add a language, copy `i18n/en/ext.php` to a folder with the [language code of FreshRSS](https://github.com/FreshRSS/FreshRSS/tree/edge/app/i18n).
+
+To release a version, describe it in `CHANGELOG.md`, change the number in `metadata.json` and push a tag with this number. GitHub then tests the zip file and publishes it.
+
 ## Based on:
 - [ttrss-af_readability](https://github.com/tt-rss/tt-rss-plugin-af-readability) for Tiny Tiny RSS by Andrew Dolgov
 - [xExtension-Readable](https://github.com/printfuck/xExtension-Readable) for FreshRSS by printfuck

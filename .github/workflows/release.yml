@@ -1,0 +1,54 @@
+# Creates a release with an installable zip file and the notes from CHANGELOG.md. To start it, push a tag
+# with the version in metadata.json, for example: git tag 0.9 && git push origin 0.9
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: extension
+          persist-credentials: false
+      - name: Check that the tag is the version in metadata.json
+        run: |
+          version=$(jq -r .version extension/metadata.json)
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but metadata.json contains version $version."
+            exit 1
+          fi
+      - name: Create the zip file
+        run: |
+          git -C extension archive --prefix=xExtension-Af_Readability/ \
+            --output="$GITHUB_WORKSPACE/xExtension-Af_Readability.zip" HEAD
+      - name: Download FreshRSS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreshRSS/FreshRSS
+          ref: latest
+          path: freshrss
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: curl, dom, iconv, intl, mbstring, pdo_sqlite, zip
+          coverage: none
+      - name: Test the zip file
+        run: |
+          unzip -q xExtension-Af_Readability.zip -d unpacked
+          php extension/tests/run.php freshrss unpacked/xExtension-Af_Readability
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          awk '/^## / { found = ($2 == version); next } found' version="$GITHUB_REF_NAME" extension/CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" xExtension-Af_Readability.zip \
+            --verify-tag --title "Version $GITHUB_REF_NAME" --notes-file notes.md
