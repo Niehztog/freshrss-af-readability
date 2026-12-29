@@ -12,10 +12,11 @@ $page = static fn(string $content, string $head = '<meta charset="utf-8">', stri
 $pages = [
 	'links' => [
 		'body' => $page('<p><a href="other.html">1</a> <a href="/root.html">2</a> <a href="//example.com/3?a=1&amp;b=2">3</a>'
-			. ' <a href="#note">4</a> <a href="javascript:alert(5)">5</a> <img src="photo.jpg" alt="6"></p>'),
+			. ' <a href="#note">4</a> <a href="javascript:alert(5)">5</a> <a href=" JavaScript:alert(6)">6</a>'
+			. ' <img src="photo.jpg" alt="7"></p>'),
 		'expect' => ['href="http://{host}/news/other.html"', 'href="http://{host}/root.html"',
 			'href="http://example.com/3?a=1&amp;b=2"', '#note"', 'src="http://{host}/news/photo.jpg"'],
-		'reject' => ['javascript:', '"other.html', '"#note'],
+		'reject' => ['javascript:', 'JavaScript:', '"other.html', '"#note'],
 	],
 	'relative base URL' => [
 		'body' => $page('<p><a href="other.html">Link</a></p>', '<base href="/archive/2026/">'),
@@ -47,7 +48,9 @@ $pages = [
 		'body' => $page('<iframe src="https://evil.example/?//www.youtube.com/"></iframe>'
 			. '<iframe src="https://www.youtube.com.evil.example/"></iframe>'
 			. '<iframe src="https://evil.example/" title="//www.youtube.com/"></iframe>'
-			. '<iframe src="https://www.youtube.com/embed/1" srcdoc="&lt;form&gt;Password&lt;/form&gt;"></iframe>'),
+			. '<iframe src="https://www.youtube.com/embed/1" srcdoc="&lt;form&gt;Password&lt;/form&gt;"></iframe>'
+			// Up to version 2.13.0, html5-php does not recognize this end tag and takes the frame for text.
+			. '<noframes>Text</noframes ><iframe src="https://evil.example/"></iframe>'),
 		'expect' => ['src="https://www.youtube.com/embed/1"'],
 		'reject' => ['evil.example', 'srcdoc', 'Password'],
 	],
@@ -59,6 +62,11 @@ $pages = [
 		'expect' => ['<p>Clean paragraph</p>', 'href="https://example.com/"'],
 		'reject' => ['alert', 'color: red', 'Other title', '<base', '<meta http-equiv="', '<style', 'display: none',
 			'Not displayed'],
+	],
+	'elements that FreshRSS does not allow' => [
+		'body' => $page('<x-note>A "note" on <b>R&amp;D</b></x-note><div><x-box><x-note>It\'s "nested"</x-note></x-box></div>'),
+		'expect' => ['A "note" on <b>R&amp;D</b>', 'It\'s "nested"'],
+		'reject' => ['<x-'],
 	],
 	'A headline which the page repeats' => [
 		'body' => $page('', '', '<h1>A headline which the page repeats</h1><h2>Another heading</h2>'
